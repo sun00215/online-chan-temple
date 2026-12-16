@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Temple } from './Temple';
 import { Player } from './Player';
 import { Others } from './Others';
+import { Crowd } from './Crowd';
 import { isTouch, isPhone, useStore } from '../store';
 
 /** 按用户本地时间算天色：早课前天未亮，傍晚暮色 */
@@ -61,6 +62,7 @@ export function Scene() {
       <Temple lowDetail={isPhone} />
       <Player />
       <Others />
+      <Crowd />
     </Canvas>
   );
 }

@@ -1,12 +1,14 @@
 import { useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { BUILDINGS, wallPieces, doorBox, HALL, CHANTANG, COURTYARD, type BuildingSpec, type Door } from './plan';
+import { BUILDINGS, wallPieces, doorBox, HALL, CHANTANG, COURTYARD, DECOR, type BuildingSpec, type Door, type TreeKind } from './plan';
+import { Autumn, Mural } from './Autumn';
 import { LAYOUT } from '../../../shared/layout';
 import { hipRoof, tileTexture, latticeTexture, stoneTexture, seatedFigureGeometry } from './geom';
 import { toon, PAL, M, GRAD } from './materials';
 import { Buddha, SumeruPedestal, StandingMonk } from './Buddha';
-import { requestCushion } from './Player';
+import { requestCushion, markPick } from './Player';
+import { useStore } from '../store';
 
 export function Temple({ lowDetail }: { lowDetail: boolean }) {
   return (
@@ -342,7 +344,7 @@ const cushionGeo = new THREE.LatheGeometry([[0, 0], [0.36, 0], [0.42, 0.06], [0.
 function Cushion({ x, y, z, mat, scale = 1, onPick }: { x: number; y: number; z: number; mat: THREE.Material; scale?: number; onPick?: () => void }) {
   return (
     <mesh position={[x, y, z]} scale={scale} geometry={cushionGeo} material={mat} receiveShadow castShadow
-      onClick={onPick ? (e: ThreeEvent<MouseEvent>) => { if (e.delta < 8) { e.stopPropagation(); onPick(); } } : undefined}
+      onClick={onPick ? (e: ThreeEvent<MouseEvent>) => { if (e.delta < 8) { e.stopPropagation(); markPick(); onPick(); } } : undefined}
       onPointerOver={onPick ? () => { document.body.style.cursor = 'pointer'; } : undefined}
       onPointerOut={onPick ? () => { document.body.style.cursor = ''; } : undefined} />
   );
@@ -364,6 +366,7 @@ function HallInterior({ lowDetail }: { lowDetail: boolean }) {
   return (
     <group>
       <Lining cx={H.cx} cz={H.cz} w={H.w} d={H.d} y={y} h={7.4} color="#d9a476" sides={['n', 'e', 'w']} />
+      <Mural x={H.cx} y={y} z={H.cz - H.d / 2 + 0.3} w={H.w - 5} h={7} />
       <SumeruPedestal position={[HALL.buddha.x, y, HALL.buddha.z]} w={4.4} d={3.4} h={1.3} />
       <Buddha position={[HALL.buddha.x, y + 1.3 + 0.75, HALL.buddha.z]} scale={1.15} />
       {/* 两侧侍立：迦叶尊者（东）、阿难尊者（西） */}
@@ -466,25 +469,28 @@ function TianwangInterior() {
   );
 }
 
-function Tree({ x, z, kind }: { x: number; z: number; kind: 'bai' | 'yinxing' }) {
+function Tree({ x, z, kind }: { x: number; z: number; kind: TreeKind }) {
   const seed = Math.abs(Math.sin(x * 12.9898 + z * 78.233));
-  const h = kind === 'bai' ? 7 + seed * 2.5 : 6 + seed * 2;
-  const leaf = toon(kind === 'bai' ? PAL.leafBai : PAL.leafYin);
-  const leaf2 = toon(kind === 'bai' ? '#3f6643' : '#b4b04a');
+  const h = kind === 'bai' ? 7 + seed * 2.5 : kind === 'feng' ? 4.6 + seed * 1.4 : 6 + seed * 2;
+  const c1 = kind === 'bai' ? PAL.leafBai : kind === 'feng' ? PAL.leafFeng : PAL.leafYin;
+  const c2 = kind === 'bai' ? '#3f6643' : kind === 'feng' ? PAL.leafFeng2 : PAL.leafYin2;
+  const leaf = toon(c1), leaf2 = toon(c2);
   const blobs: [number, number, number, THREE.Material][] = kind === 'bai'
     ? [[0, 0.5, 1.7, leaf], [0, 0.7, 1.35, leaf2], [0, 0.88, 0.95, leaf]]
-    : [[0, 0.72, 2.0, leaf], [1.1, 0.62, 1.2, leaf2], [-1.0, 0.66, 1.3, leaf2]];
+    : kind === 'feng'
+      ? [[0, 0.78, 1.5, leaf], [0.9, 0.66, 1.0, leaf2], [-0.8, 0.7, 1.05, leaf2], [0.1, 0.95, 0.8, leaf2]]
+      : [[0, 0.72, 2.0, leaf], [1.1, 0.62, 1.2, leaf2], [-1.0, 0.66, 1.3, leaf2], [0.2, 0.92, 1.1, leaf2]];
   return (
     <group position={[x, 0, z]}>
-      <mesh position-y={h * 0.3} material={toon(PAL.trunk)} castShadow><cylinderGeometry args={[0.2, 0.36, h * 0.6, 8]} /></mesh>
+      <mesh position-y={h * 0.3} material={toon(PAL.trunk)} castShadow><cylinderGeometry args={[kind === 'feng' ? 0.14 : 0.2, kind === 'feng' ? 0.24 : 0.36, h * 0.6, 8]} /></mesh>
       {blobs.map(([dx, fy, r, m], i) => (
-        <mesh key={i} position={[dx, h * fy, i % 2 ? 0.3 : -0.2]} material={m} castShadow><sphereGeometry args={[r, 14, 10]} /></mesh>
+        <mesh key={i} position={[dx, h * fy, i % 2 ? 0.3 : -0.2]} material={m} castShadow><icosahedronGeometry args={[r, 1]} /></mesh>
       ))}
     </group>
   );
 }
 
-function StoneLantern({ x, z }: { x: number; z: number }) {
+export function StoneLantern({ x, z }: { x: number; z: number }) {
   return (
     <group position={[x, 0, z]}>
       <mesh position-y={0.15} material={M.stoneDark()}><boxGeometry args={[0.7, 0.3, 0.7]} /></mesh>
@@ -510,7 +516,11 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
     r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32);
     return new THREE.CanvasTexture(c);
   }, []);
+  const smokeMat = useRef<THREE.PointsMaterial>(null);
   useFrame((_, dt) => {
+    // 刚上过香时烟浓一些
+    const lit = Date.now() - useStore.getState().incenseAt < INCENSE_MS;
+    if (smokeMat.current) smokeMat.current.opacity += ((lit ? 0.45 : 0.22) - smokeMat.current.opacity) * Math.min(1, dt);
     const a = smokeGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < a.count; i++) {
       let y = a.getY(i) + dt * 0.35; let x = a.getX(i) + Math.sin(y * 2 + i) * dt * 0.08;
@@ -532,11 +542,13 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
         <mesh position-y={1.6} rotation-x={Math.PI / 2} material={M.bronze()}><torusGeometry args={[0.8, 0.07, 6, 24]} /></mesh>
         {[-1, 1].map((s) => <mesh key={s} position={[s * 0.78, 1.8, 0]} rotation-y={Math.PI / 2} material={M.bronze()}><torusGeometry args={[0.16, 0.04, 6, 12, Math.PI]} /></mesh>)}
         <points geometry={smokeGeo} position-y={1.7}>
-          <pointsMaterial map={puff} color="#f1eee8" size={0.6} transparent opacity={0.25} depthWrite={false} />
+          <pointsMaterial ref={smokeMat} map={puff} color="#f1eee8" size={0.6} transparent opacity={0.25} depthWrite={false} />
         </points>
+        <IncenseSticks />
       </group>
       {COURTYARD.trees.slice(0, lowDetail ? 8 : undefined).map((t, i) => <Tree key={i} {...t} />)}
-      {[[-2.8, 14], [2.8, 14], [-2.8, -4], [2.8, -4], [-2.8, 32], [2.8, 32]].map(([x, z], i) => <StoneLantern key={i} x={x} z={z} />)}
+      {DECOR.lanterns.map(([x, z], i) => <StoneLantern key={i} x={x} z={z} />)}
+      <Autumn lowDetail={lowDetail} />
       <mesh position={[(pond.x0 + pond.x1) / 2, 0.15, (pond.z0 + pond.z1) / 2]} material={M.stoneDark()}><boxGeometry args={[pond.x1 - pond.x0 + 0.6, 0.3, pond.z1 - pond.z0 + 0.6]} /></mesh>
       <mesh rotation-x={-Math.PI / 2} position={[(pond.x0 + pond.x1) / 2, 0.31, (pond.z0 + pond.z1) / 2]} material={toon(PAL.water)}>
         <planeGeometry args={[pond.x1 - pond.x0, pond.z1 - pond.z0]} />
@@ -550,12 +562,26 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
       {[[-30, 40], [36, 42], [-30, -38], [36, -38], [-12, 42], [12, 42]].map(([x, z], i) => (
         <mesh key={i} position={[x, 0.4, z]} scale={[1.4, 0.8, 1]} rotation-y={i} material={toon('#b3ad9d')}><dodecahedronGeometry args={[0.8, 0]} /></mesh>
       ))}
-      {!lowDetail && [[-31, 30], [37, 25], [-31, -20]].map(([x, z], k) => (
-        <group key={k} position={[x, 0, z]}>
-          {Array.from({ length: 7 }, (_, i) => (
-            <mesh key={i} position={[Math.cos(i * 2.4) * 0.8, 2.2, Math.sin(i * 2.4) * 0.8]} rotation-z={Math.cos(i) * 0.08} material={toon('#7fa35a')}><cylinderGeometry args={[0.05, 0.06, 4.4, 6]} /></mesh>
-          ))}
-          <mesh position-y={3.8} material={toon('#8cb565')}><sphereGeometry args={[1.3, 12, 8]} /></mesh>
+    </group>
+  );
+}
+
+const INCENSE_MS = 3 * 60_000;
+/** 上香后香炉里插着的三支香，约三分钟后燃尽 */
+function IncenseSticks() {
+  const g = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const el = Date.now() - useStore.getState().incenseAt;
+    if (!g.current) return;
+    g.current.visible = el < INCENSE_MS;
+    if (g.current.visible) g.current.scale.y = 1 - (el / INCENSE_MS) * 0.7;
+  });
+  return (
+    <group ref={g} position-y={1.62} visible={false}>
+      {[-0.09, 0, 0.09].map((dx) => (
+        <group key={dx} position={[dx, 0, 0.05]}>
+          <mesh position-y={0.25} material={toon('#a8452a')}><cylinderGeometry args={[0.012, 0.012, 0.5, 4]} /></mesh>
+          <mesh position-y={0.5}><sphereGeometry args={[0.018, 6, 4]} /><meshBasicMaterial color="#ff6a2a" toneMapped={false} /></mesh>
         </group>
       ))}
     </group>
@@ -588,12 +614,13 @@ function BellDrumTower({ x, z, kind }: { x: number; z: number; kind: 'bell' | 'd
 function Hills({ lowDetail }: { lowDetail: boolean }) {
   const hills = useMemo(() => {
     const out: { x: number; z: number; r: number; h: number; c: string }[] = [];
-    const layers = [{ r: 120, c: '#8fae79', n: 12 }, { r: 175, c: '#9fbaa0', n: 14 }, { r: 240, c: '#b9cfc6', n: 16 }];
+    // 深秋的山：近处黄绿、赭红相间，远处淡青
+    const layers = [{ r: 120, c: ['#a3a05e', '#b98a4c', '#8e9a5c', '#a86f45'], n: 12 }, { r: 175, c: ['#a8ad8c', '#b3a383'], n: 14 }, { r: 240, c: ['#bcc7bd'], n: 16 }];
     layers.forEach((L, li) => {
       for (let i = 0; i < L.n; i++) {
         const a = (i / L.n) * Math.PI * 2 + li * 0.7;
         const k = Math.abs(Math.sin(i * 12.7 + li * 3.1));
-        out.push({ x: Math.sin(a) * L.r, z: Math.cos(a) * L.r - 10, r: 35 + k * 30 + li * 10, h: 22 + k * 28 + li * 14, c: L.c });
+        out.push({ x: Math.sin(a) * L.r, z: Math.cos(a) * L.r - 10, r: 35 + k * 30 + li * 10, h: 22 + k * 28 + li * 14, c: L.c[i % L.c.length] });
       }
     });
     return lowDetail ? out.filter((_, i) => i % 2 === 0) : out;

@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import { useStore, isTouch, now, mySession, others } from '../store';
 import { ZONE_LABEL, CHAT_ZONES } from '../../../shared/layout';
 import { phaseAt, PHASE_LABEL } from '../../../shared/session';
-import { gesture, input, requestCushion, nearestFreeCushion, standUp } from '../world/Player';
+import { gesture, input, standUp, startLibai, cancelRoute } from '../world/Player';
+import { intentLibai, intentChant, intentSit, intentIncense, nearBurner, nearChantang as nearChantangFn } from '../world/intents';
+import { local } from '../store';
 import { sendChat, isOnline } from '../net';
-import { SessionPanel, ChantPanel, EtiquettePanel, MapPanel, MinimalSit, KaijingTip, CushionPanel, useTick, fmt } from './Panels';
+import { SessionPanel, ChantPanel, EtiquettePanel, MapPanel, MinimalSit, KaijingTip, CushionPanel, SoundPanel, endSelfSit, useTick, fmt } from './Panels';
 import { dayLight } from '../world/Scene';
 
 function timeOfDay() {
@@ -22,7 +24,6 @@ export function HUD() {
   const gInfo = g ? phaseAt(g, t) : null;
   const zone = st.zone;
   const canChat = isOnline() && CHAT_ZONES.includes(zone);
-  const nearChantang = zone === 'chantang' || zone === 'courtyard';
   const notice = st.notice && Date.now() - st.noticeAt < 6000 ? st.notice : '';
 
   return (
@@ -39,7 +40,7 @@ export function HUD() {
       <div className="top-right">
         <button onClick={() => st.set({ panel: 'map' })}>地图</button>
         <button onClick={() => st.set({ panel: 'etiquette' })}>礼仪</button>
-        <button onClick={() => st.set({ sound: !st.sound })}>{st.sound ? '声音 开' : '声音 关'}</button>
+        <button className={st.soundSettings.on ? '' : 'muted-btn'} onClick={() => st.set({ panel: st.panel === 'sound' ? null : 'sound' })}>{st.soundSettings.on ? '声音' : '声音 · 静音'}</button>
       </div>
       {notice && <div className="notice">{notice}</div>}
       <KaijingTip />
@@ -47,16 +48,10 @@ export function HUD() {
       {isTouch && !mine && !st.chanting && !st.selfSit && <Joystick />}
       {!isTouch && !st.panel && !mine && <div className="keys-hint">W A S D 或方向键行走 · 拖动画面转视角 · 滚轮远近{zone === 'hall' ? ' · 点蒲团可坐下' : ''}</div>}
 
-      <div className="bottom-right">
-        {zone === 'hall' && !mine && st.cushion < 0 && <button className="ctx" onClick={() => { const i = nearestFreeCushion(99); if (i >= 0) requestCushion(i); else st.say('蒲团都有人了'); }}>坐上蒲团</button>}
-        {st.cushion >= 0 && <button className="ctx" onClick={() => st.set({ panel: 'cushion' })}>蒲团</button>}
-        {st.cushion >= 0 && !st.selfSit && !st.chanting && <button onClick={() => standUp()}>起身</button>}
-        {(nearChantang || mine) && <button className="ctx" onClick={() => st.set({ panel: 'session' })}>一支香</button>}
-        {!mine && !st.chanting && st.cushion < 0 && <>
-          <button onClick={() => gesture('heshi')}>合掌</button>
-          <button onClick={() => gesture('wenxun')}>问讯</button>
-        </>}
-      </div>
+      {st.going !== null && !mine && (
+        <div className="going"><span>正在前往{st.going ? ' ' + st.going : ''}…</span><button onClick={() => { cancelRoute(); st.say('已停下'); }}>停止</button></div>
+      )}
+      {!st.minimal && <ActionBar />}
       {canChat && !mine && <ChatBox />}
 
       {st.panel === 'session' && <SessionPanel />}
@@ -64,9 +59,52 @@ export function HUD() {
       {st.panel === 'etiquette' && <EtiquettePanel />}
       {st.panel === 'map' && <MapPanel />}
       {st.panel === 'cushion' && <CushionPanel />}
+      {st.panel === 'sound' && <SoundPanel />}
       {st.minimal && <MinimalSit />}
     </div>
   );
+}
+
+/** 底部动作栏：常驻四个（合掌 礼佛 诵经 静坐），旁边最多两个随地点出现的按钮；屏幕上总数不超过六个 */
+function ActionBar() {
+  const st = useStore();
+  const mine = mySession();
+  const seated = st.cushion >= 0;
+  const main: { k: string; label: string; on?: boolean; fn: () => void }[] = [];
+  const ctx: { k: string; label: string; fn: () => void }[] = [];
+  if (mine) {
+    // 一支香里由维那安排，不给常驻按钮
+    if (mine.plan.mode === 'solo' || st.net === 'online') ctx.push({ k: 'session', label: '一支香', fn: () => st.set({ panel: 'session' }) });
+  } else if (st.selfSit) {
+    main.push({ k: 'min', label: '极简画面', fn: () => st.set({ minimal: true, panel: null }) });
+    main.push({ k: 'out', label: '出定', fn: endSelfSit });
+  } else if (st.chanting) {
+    main.push({ k: 'chant', label: '经本', on: st.panel === 'chant', fn: () => st.set({ panel: st.panel === 'chant' ? null : 'chant' }) });
+  } else {
+    main.push({ k: 'heshi', label: '合掌', fn: () => gesture('heshi') });
+    main.push({ k: 'libai', label: '礼佛', fn: () => (seated ? (startLibai(), st.say('礼佛三拜'), st.set({ panel: null })) : intentLibai()) });
+    main.push({ k: 'chant', label: '诵经', fn: () => (seated ? st.set({ panel: 'chant', chantAuto: true }) : intentChant()) });
+    main.push({ k: 'sit', label: '静坐', fn: intentSit });
+    if (seated) ctx.push({ k: 'up', label: '起身', fn: () => standUp() });
+    else {
+      const near = nearestOther(3);
+      if (near) ctx.push({ k: 'wenxun', label: '问讯', fn: () => gesture('wenxun') });
+      if (nearBurner()) ctx.push({ k: 'incense', label: '上香', fn: intentIncense });
+      if (nearChantangFn()) ctx.push({ k: 'session', label: '一支香', fn: () => st.set({ panel: 'session' }) });
+    }
+  }
+  const shownCtx = ctx.slice(0, 6 - main.length > 2 ? 2 : 6 - main.length);
+  return (
+    <div className="actionbar" onPointerDown={(e) => e.stopPropagation()}>
+      {shownCtx.map((b) => <button key={b.k} className="ctx" onClick={b.fn}>{b.label}</button>)}
+      {main.map((b) => <button key={b.k} className={b.on ? 'on' : ''} onClick={b.fn}>{b.label}</button>)}
+    </div>
+  );
+}
+
+function nearestOther(r: number) {
+  for (const o of others.values()) if (Math.hypot(o.x - local.x, o.z - local.z) < r) return o;
+  return null;
 }
 
 function ChatBox() {

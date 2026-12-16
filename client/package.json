@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "SINGLE=1 vite build --outDir dist-single",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "build:avatars": "node tools/build-avatars.mjs"
   },
   "keywords": [],
   "author": "",

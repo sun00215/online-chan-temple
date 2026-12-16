@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore, now, mySession, local, others } from '../store';
 import { phaseAt, canJoin, makePlan, PHASE_LABEL, sessionEnd } from '../../../shared/session';
 import { joinGroupSession, leaveGroupSession, isOnline } from '../net';
-import { CHANTANG, HALL, WAYPOINTS } from '../world/plan';
-import { teleportTo, standUp, startLibai } from '../world/Player';
+import { CHANTANG, HALL, WAYPOINTS, BUILDINGS, COURTYARD } from '../world/plan';
+import { standUp, startLibai } from '../world/Player';
+import { intentSolo, intentJoinGroup, intentPlace, loadSitPref } from '../world/intents';
 import { XINJING, ETIQUETTE, KAIJING_TIPS, SHUXI_TIPS, METHODS } from '../texts';
-import { play } from '../audio';
+import { play, unlockAudio, applySettings, CREDITS, CREDITS_NOTE } from '../audio';
+import type { SoundSettings } from '../store';
 import { LAYOUT } from '../../../shared/layout';
 
 export function useTick(ms = 500) {
@@ -40,11 +42,7 @@ export function SessionPanel() {
   const [sitMin, setSitMin] = useState(20);
   const [xing, setXing] = useState(true);
 
-  const startSolo = (quick: boolean) => {
-    const plan = makePlan({ id: 's' + Date.now(), startAt: now(), sitMin, xingxiangMin: xing ? 5 : 0, mode: 'solo', quick });
-    st.set({ soloPlan: plan, panel: null });
-    teleportTo(CHANTANG.seats[0][0], CHANTANG.seats[0][1] + 1.2, Math.PI);
-  };
+  const startSolo = (quick: boolean) => intentSolo(sitMin, xing, quick);
 
   if (mine) {
     const info = phaseAt(mine.plan, t);
@@ -72,7 +70,7 @@ export function SessionPanel() {
             {!gInfo ? <>下一支香 <b>{fmt(g.startAt - t)}</b> 后打板</> : <>当前：<b>{PHASE_LABEL[gInfo.phase]}</b>，本段还有 {fmt(gInfo.phaseEnd - t)}</>}
             　坐香 {Math.round(g.zuoxiangMs / 60000) || 1} 分钟 · 已随众 {st.groupSeats.length} 人
           </p>
-          {canJoin(g, t) ? <button className="primary" onClick={() => { joinGroupSession(); close(); if (!gInfo) st.say('已登记，打板时请到禅堂'); }}>随众参加</button>
+          {canJoin(g, t) ? <button className="primary" onClick={() => intentJoinGroup()}>随众参加（自动走到禅堂）</button>
             : <p className="muted">坐香已经开始，请等下一支香。</p>}
         </>
       )}
@@ -83,7 +81,7 @@ export function SessionPanel() {
       <label className="check"><input type="checkbox" checked={xing} onChange={(e) => setXing(e.target.checked)} /> 先行香 5 分钟</label>
       <p className="muted">{SHUXI_TIPS}</p>
       <div className="row">
-        <button className="primary" onClick={() => startSolo(false)}>开始独修</button>
+        <button className="primary" onClick={() => startSolo(false)}>开始独修（自动走到禅堂）</button>
         <button onClick={() => startSolo(true)}>快速体验（约 2 分半）</button>
       </div>
     </Sheet>
@@ -128,13 +126,15 @@ export function ChantPanel() {
     const step = speed === 'slow' ? 720 : 520;
     timer.current = window.setInterval(() => {
       const ch = chars.current[i];
-      if (ch && !'，。：\n'.includes(ch)) play('muyu');
+      if (ch && !'，。：\n'.includes(ch)) play('muyu', 0, 'chant');
       i++;
       if (i >= chars.current.length) { stop(); st.say('诵经圆满。愿以此功德，普及于一切'); return; }
       setIdx(i);
     }, step);
   };
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
+  // 一键“诵经”：坐上蒲团后直接开始
+  useEffect(() => { if (st.chantAuto) { st.set({ chantAuto: false }); start(); } }, []); // eslint-disable-line
   useEffect(() => {
     const el = box.current?.querySelector('.cur');
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -176,24 +176,24 @@ export function EtiquettePanel() {
 
 export function MapPanel() {
   const set = useStore((s) => s.set);
-  const go = (w: (typeof WAYPOINTS)[number]) => {
-    if (w.id === 'chantang') {
-      const g = useStore.getState().groupPlan; const p = g ? phaseAt(g, now()) : null;
-      if (!mySession() && p && (p.phase === 'zhijing' || p.phase === 'zuoxiang')) { useStore.getState().say('坐香中，请等下一支香'); return; }
-    }
-    teleportTo(w.x, w.z, w.ry); set({ panel: null });
-  };
   const L = LAYOUT;
   return (
-    <Sheet title="寺院地图" onClose={() => set({ panel: null })}>
+    <Sheet title="寺院地图 · 点地点自动走过去" onClose={() => set({ panel: null })}>
       <svg viewBox="-36 -46 78 110" className="map">
         <rect x={L.wall.x0} y={L.wall.z0} width={L.wall.x1 - L.wall.x0} height={L.wall.z1 - L.wall.z0} className="m-wall" />
-        {[['山门', L.shanmen], ['天王殿', L.tianwang], ['大雄宝殿', L.hall], ['禅堂', L.chantang]].map(([n, b]: any) => (
-          <g key={n}><rect x={b.cx - b.w / 2} y={b.cz - b.d / 2} width={b.w} height={b.d} className="m-b" /><text x={b.cx} y={b.cz + 1.5}>{n}</text></g>
+        <rect x={-2.1} y={-20} width={4.2} height={74} className="m-path" />
+        {BUILDINGS.map((b) => (
+          <g key={b.id}><rect x={b.cx - b.w / 2} y={b.cz - b.d / 2} width={b.w} height={b.d} className="m-b" /><text x={b.cx} y={b.cz + 1.5}>{b.name}</text></g>
+        ))}
+        <rect x={COURTYARD.pond.x0} y={COURTYARD.pond.z0} width={COURTYARD.pond.x1 - COURTYARD.pond.x0} height={COURTYARD.pond.z1 - COURTYARD.pond.z0} className="m-pond" />
+        {WAYPOINTS.map((w) => (
+          <g key={w.id} className="m-pt" onClick={() => intentPlace(w.id)}>
+            <circle cx={w.x} cy={w.z} r={2.4} />
+          </g>
         ))}
         <circle cx={local.x} cy={local.z} r={1.6} className="m-me" />
       </svg>
-      <div className="row">{WAYPOINTS.map((w) => <button key={w.id} onClick={() => go(w)}>{w.label}</button>)}</div>
+      <div className="row places">{WAYPOINTS.map((w) => <button key={w.id} onClick={() => intentPlace(w.id)}>{w.label}</button>)}</div>
     </Sheet>
   );
 }
@@ -249,20 +249,25 @@ export function endSelfSit() {
   st.set({ selfSit: null, minimal: false });
 }
 
+/** 大殿静坐：引磬三声起坐 */
+export function beginSelfSit(min: number, method: keyof typeof METHODS) {
+  const st = useStore.getState();
+  if (local.cushion < 0) return;
+  const t = now();
+  play('yinqing'); play('yinqing', 1.6); play('yinqing', 3.2);
+  st.set({ selfSit: { startAt: t, endAt: t + min * 60_000, method } });
+  try { localStorage.setItem('chan.sit', JSON.stringify({ min, method })); } catch { /* 无痕模式 */ }
+}
+
 /** 坐在大殿蒲团上：自己选做什么 */
 export function CushionPanel() {
   useTick(1000);
   const st = useStore();
-  const [min, setMin] = useState(10);
-  const [method, setMethod] = useState<keyof typeof METHODS>('shuxi');
+  const [min, setMin] = useState(() => loadSitPref().min);
+  const [method, setMethod] = useState<keyof typeof METHODS>(() => loadSitPref().method);
   if (st.cushion < 0) return null;
   const self = st.selfSit;
-  const startSit = () => {
-    const t = now();
-    // 引磬三声起坐
-    play('yinqing'); play('yinqing', 1.6); play('yinqing', 3.2);
-    st.set({ selfSit: { startAt: t, endAt: t + min * 60_000, method } });
-  };
+  const startSit = () => beginSelfSit(min, method);
   return (
     <Sheet title="大雄宝殿 · 蒲团" onClose={() => st.set({ panel: null })}>
       {self ? (
@@ -296,6 +301,42 @@ export function CushionPanel() {
           <p className="muted small">话头禅需要老师当面指导，这里只介绍不教学。</p>
         </>
       )}
+    </Sheet>
+  );
+}
+
+/** 声音：总开关 + 环境 / 诵经 / 法器三路，各自开关与音量；后台播放；录音出处 */
+export function SoundPanel() {
+  const st = useStore();
+  const s = st.soundSettings;
+  const upd = (p: Partial<SoundSettings>) => { unlockAudio(); st.set({ soundSettings: { ...s, ...p } }); setTimeout(applySettings, 0); };
+  const rows: { key: 'ambient' | 'chant' | 'faqi'; label: string; tip: string }[] = [
+    { key: 'ambient', label: '环境', tip: '林间风、山林、放生池流水' },
+    { key: 'chant', label: '诵经', tip: '诵经与木鱼' },
+    { key: 'faqi', label: '法器', tip: '大钟、板、香板、引磬' },
+  ];
+  return (
+    <Sheet title="声音" onClose={() => st.set({ panel: null })}>
+      <div className="row">
+        <button className={s.on ? 'on primary' : 'primary'} onClick={() => upd({ on: !s.on })}>{s.on ? '声音已开 · 点此静音' : '打开声音'}</button>
+      </div>
+      {rows.map((r) => {
+        const onKey = (r.key + 'On') as 'ambientOn' | 'chantOn' | 'faqiOn';
+        return (
+          <div key={r.key} className={'snd-row' + (s.on && s[onKey] ? '' : ' off')}>
+            <button className={s[onKey] ? 'on' : ''} onClick={() => upd({ [onKey]: !s[onKey] } as Partial<SoundSettings>)}>{r.label}</button>
+            <input type="range" min={0} max={1} step={0.05} value={s[r.key]} aria-label={r.label + '音量'}
+              onChange={(e) => upd({ [r.key]: Number(e.target.value), [onKey]: true } as Partial<SoundSettings>)} />
+            <span className="muted small">{r.tip}</span>
+          </div>
+        );
+      })}
+      <label className="snd-bg"><input type="checkbox" checked={s.background} onChange={(e) => upd({ background: e.target.checked })} /> 切到别的页面时继续播放（静坐、一支香进行中时总是继续）</label>
+      <h4>录音出处</h4>
+      <ul className="credits">
+        {CREDITS.map((c) => <li key={c.what}><b>{c.what}</b>　{c.src} · {c.author} · {c.license} · <a href={c.url} target="_blank" rel="noreferrer">来源</a></li>)}
+      </ul>
+      <p className="muted small">{CREDITS_NOTE}</p>
     </Sheet>
   );
 }
