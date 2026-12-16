@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -54,7 +54,7 @@ function Other({ p }: { p: PlayerView }) {
 
   return (
     <group ref={g}>
-      <Avatar config={p.avatar} anim={anim} walkPhaseRef={walkPh} progressRef={progress} />
+      <Suspense fallback={null}><Avatar config={p.avatar} anim={anim} walkPhaseRef={walkPh} progressRef={progress} /></Suspense>
       {!label.quiet && (
         <Html position={[0, 1.95, 0]} center distanceFactor={10} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
           <div className="nametag">

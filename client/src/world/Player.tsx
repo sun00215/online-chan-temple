@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { local, useStore, now, mySession, others } from '../store';
@@ -8,6 +8,12 @@ import { LAYOUT, zoneAt, inBox } from '../../../shared/layout';
 import { phaseAt } from '../../../shared/session';
 import { sessionPose, walkPhase } from './choreo';
 import { sendMove } from '../net';
+import { findPath } from './nav';
+import { updateAmbient } from '../audio';
+import { npcOnCushion } from './Crowd';
+
+let ambientAt = 0;
+const POND_C = { x: (COURTYARD.pond.x0 + COURTYARD.pond.x1) / 2, z: (COURTYARD.pond.z0 + COURTYARD.pond.z1) / 2 };
 
 /** 键盘与触控摇杆共用的输入 */
 export const input = { fx: 0, fz: 0, keys: new Set<string>() };
@@ -18,6 +24,7 @@ const STRIDE = 1.15;    // 每米走几步，让脚步和移动速度对上
 const HALL_FLOOR = 1.0;
 const CUSHION_TOP = HALL_FLOOR + 0.2;
 export const LIBAI_MS = 13500; // 三拜
+const HALL_DOOR_W = LAYOUT.hall.cx - 6.5, HALL_DOOR_E = LAYOUT.hall.cx + 6.5, HALL_DOOR_Z = LAYOUT.hall.cz + LAYOUT.hall.d / 2;
 
 function hitBox(x: number, z: number, c: { x0: number; x1: number; z0: number; z1: number }) {
   return x > c.x0 - R && x < c.x1 + R && z > c.z0 - R && z < c.z1 + R;
@@ -79,26 +86,65 @@ function startStep(th: Threshold) {
   local.ry = Math.atan2(-th.nx * s, -th.nz * s);
 }
 
+/** 最近一次点中了场景里的可点物件（蒲团等），用来区分“点地面行走” */
+let lastPickAt = 0;
+export function markPick() { lastPickAt = performance.now(); }
+/** 点地面后地上出现的小圆圈 */
+export const tapMarker = { x: 0, y: 0, z: 0, t: -1e9, set(x: number, y: number, z: number, t: number) { Object.assign(this, { x, y, z, t }); } };
+
 export function cushionOccupied(i: number) {
   const c = HALL.cushions[i];
+  if (npcOnCushion(i)) return true;
   return [...others.values()].some((o) => Math.hypot(o.x - c.x, o.z - c.z) < 0.45);
 }
 
 /** 点击蒲团或按“坐上蒲团”：先走过去，到了再坐下 */
-export function requestCushion(i: number) {
+export function requestCushion(i: number, then?: () => void) {
   const st = useStore.getState();
   if (local.locked || local.cushion === i) return;
   if (cushionOccupied(i)) { st.say('这个蒲团已有同修，请另选一个'); return; }
-  if (zoneAt(local.x, local.z) !== 'hall') { st.say('请先进入大雄宝殿'); return; }
   const c = HALL.cushions[i];
   standUp();
-  local.walkTo = { x: c.x, z: c.z + 0.55, cushion: i, since: performance.now() };
+  goTo(c.x, c.z + 0.6, { label: zoneAt(local.x, local.z) === 'hall' ? '蒲团' : '大雄宝殿', onArrive: () => { sitOnCushion(i); then?.(); } });
+}
+
+/** 自动沿路走到某处；途中动摇杆、按方向键或点“停止”都会打断 */
+export function goTo(x: number, z: number, opts: { label?: string; ry?: number; onArrive?: () => void } = {}) {
+  const st = useStore.getState();
+  if (local.locked) return false;
+  if (local.cushion >= 0) standUp();
+  const r = findPath(local.x, local.z, x, z);
+  if (!r) { st.say('那里暂时走不过去'); return false; }
+  const pnow = performance.now();
+  local.route = { points: r.points, i: 0, label: opts.label ?? '', dest: { x, z, ry: opts.ry }, onArrive: opts.onArrive,
+    checkAt: pnow + 2500, checkX: local.x, checkZ: local.z, replanned: false };
+  local.animUntil = 0;
+  st.set({ going: opts.label ?? '' });
+  return true;
+}
+
+export function cancelRoute(silent = false) {
+  if (!local.route) return;
+  local.route = null;
+  useStore.getState().set({ going: null });
+  if (!silent) useStore.getState().say('');
+}
+
+function arrive() {
+  const r = local.route!;
+  local.route = null;
+  useStore.getState().set({ going: null });
+  if (r.dest.ry !== undefined) local.ry = r.dest.ry;
+  r.onArrive?.();
 }
 
 export function nearestFreeCushion(maxDist = 1.8) {
   let best = -1, bd = maxDist;
+  // 在殿外时按离殿门的远近选，这样会先坐前排靠门的空位
+  const inHall = zoneAt(local.x, local.z) === 'hall';
+  const fx = inHall ? local.x : local.x < 0 ? HALL_DOOR_W : HALL_DOOR_E, fz = inHall ? local.z : HALL_DOOR_Z;
   HALL.cushions.forEach((c, i) => {
-    const d = Math.hypot(c.x - local.x, c.z - local.z);
+    const d = Math.hypot(c.x - fx, c.z - fz);
     if (d < bd && !cushionOccupied(i)) { bd = d; best = i; }
   });
   return best;
@@ -106,7 +152,7 @@ export function nearestFreeCushion(maxDist = 1.8) {
 
 function sitOnCushion(i: number) {
   const c = HALL.cushions[i];
-  local.x = c.x; local.z = c.z; local.ry = Math.PI; local.cushion = i; local.walkTo = null;
+  local.x = c.x; local.z = c.z; local.ry = Math.PI; local.cushion = i; local.route = null;
   local.camYaw = 0;
   useStore.getState().set({ cushion: i, panel: 'cushion' });
 }
@@ -139,7 +185,9 @@ export function Player() {
     let drag: { id: number; x: number; y: number } | null = null;
     const pinch = new Map<number, { x: number; y: number }>();
     let pinchD = 0;
+    let tap: { id: number; x: number; y: number; t: number } | null = null;
     const down = (e: PointerEvent) => {
+      tap = pinch.size === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
       pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch.size === 2) { const [a, b] = [...pinch.values()]; pinchD = Math.hypot(a.x - b.x, a.y - b.y); drag = null; return; }
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -155,7 +203,25 @@ export function Player() {
       local.camPitch = THREE.MathUtils.clamp(local.camPitch + (e.clientY - drag.y) * 0.004, 0.05, 1.2);
       drag.x = e.clientX; drag.y = e.clientY;
     };
-    const up = (e: PointerEvent) => { pinch.delete(e.pointerId); if (drag?.id === e.pointerId) drag = null; };
+    const up = (e: PointerEvent) => {
+      pinch.delete(e.pointerId); if (drag?.id === e.pointerId) drag = null;
+      // 轻点地面：沿路走过去（点到蒲团时由蒲团自己处理）
+      if (tap && tap.id === e.pointerId && e.target === el && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8 && performance.now() - tap.t < 400) {
+        const at = { x: e.clientX, y: e.clientY };
+        setTimeout(() => { if (performance.now() - lastPickAt > 120) tapGround(at.x, at.y); }, 0);
+      }
+      tap = null;
+    };
+    const tapGround = (sx: number, sy: number) => {
+      const r = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((sx - r.left) / r.width) * 2 - 1, -((sy - r.top) / r.height) * 2 + 1);
+      const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, camera);
+      const hit = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -local.y), hit)) return;
+      if (hit.distanceTo(new THREE.Vector3(local.x, local.y, local.z)) > 40) return;
+      if (mySession() || useStore.getState().chanting || useStore.getState().selfSit) return;
+      if (goTo(hit.x, hit.z, { label: '' })) tapMarker.set(hit.x, local.y + 0.02, hit.z, performance.now());
+    };
     const wheel = (e: WheelEvent) => { local.camDist = THREE.MathUtils.clamp(local.camDist * (1 + e.deltaY * 0.001), 2.5, 14); };
     el.addEventListener('pointerdown', down); window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up); el.addEventListener('wheel', wheel, { passive: true });
@@ -168,12 +234,14 @@ export function Player() {
       window.removeEventListener('pointercancel', up); el.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur);
     };
-  }, [gl]);
+  }, [gl, camera]);
 
   const camPos = useRef(new THREE.Vector3(0, 5, 60));
   const camLook = useRef(new THREE.Vector3());
 
   useFrame((_, dtRaw) => {
+    const pn = performance.now();
+    if (pn - ambientAt > 400) { ambientAt = pn; updateAmbient(POND_C); }
     const dt = Math.min(0.1, dtRaw);
     const st = useStore.getState();
     const g = group.current!;
@@ -183,7 +251,7 @@ export function Player() {
     if (local.teleport) {
       standUp();
       local.x = local.teleport.x; local.z = local.teleport.z; local.ry = local.teleport.ry;
-      local.camYaw = local.ry + Math.PI; local.teleport = null; local.step = null; local.walkTo = null;
+      local.camYaw = local.ry + Math.PI; local.teleport = null; local.step = null; cancelRoute(true);
       camPos.current.set(local.x, 6, local.z + 6);
     }
 
@@ -228,18 +296,35 @@ export function Player() {
       }
     } else {
       if (local.locked) { local.locked = false; local.anim = 'idle'; local.y = floorY(local.x, local.z); }
-      if (local.walkTo && len < 0.1) {
-        const dx = local.walkTo.x - local.x, dz = local.walkTo.z - local.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.15 || pnow - local.walkTo.since > 9000) sitOnCushion(local.walkTo.cushion);
+      if (local.route && len < 0.1) {
+        const r = local.route;
+        let p = r.points[r.i];
+        // 到了一个拐点就换下一个；最后一点要走准
+        while (p && Math.hypot(p.x - local.x, p.z - local.z) < (r.i === r.points.length - 1 ? 0.12 : 0.35)) { r.i++; p = r.points[r.i]; }
+        if (!p) arrive();
         else {
-          // 把世界方向换回相对相机的输入，和手动走路走同一条路径（含碰撞）
+          const dx = p.x - local.x, dz = p.z - local.z, d = Math.hypot(dx, dz);
+          // 把世界方向换回相对相机的输入，和手动走路走同一条路径（含碰撞、跨门槛）
           const yaw = local.camYaw, wx = dx / d, wz = dz / d;
           fx = wx * Math.cos(yaw) - wz * Math.sin(yaw);
           fz = wx * Math.sin(yaw) + wz * Math.cos(yaw);
-          len = Math.min(1, d * 2 + 0.3); fx *= len; fz *= len;
+          len = r.i === r.points.length - 1 ? Math.min(1, d * 2 + 0.25) : 1;
+          fx *= len; fz *= len;
+          // 镜头慢慢转到身后
+          let dy = (local.ry + Math.PI) - local.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+          local.camYaw += dy * Math.min(1, dt * 0.8);
+          // 卡住了：重新找一次路，还不行就停下
+          if (pnow > r.checkAt) {
+            const moved = Math.hypot(local.x - r.checkX, local.z - r.checkZ);
+            if (moved < 0.2 && !local.step) {
+              const again = !r.replanned && findPath(local.x, local.z, r.dest.x, r.dest.z);
+              if (again) { r.points = again.points; r.i = 0; r.replanned = true; }
+              else { cancelRoute(true); st.say('前面过不去，请换个方向'); }
+            }
+            r.checkAt = pnow + 2500; r.checkX = local.x; r.checkZ = local.z;
+          }
         }
-      } else if (len > 0.1) local.walkTo = null;
+      } else if (len > 0.1 && local.route) cancelRoute(true);
 
       const busy = pnow < local.animUntil;
       if (len > 0.1) {
@@ -307,9 +392,28 @@ export function Player() {
   });
 
   return (
+    <>
+    <TapRing />
     <group ref={group}>
-      <Avatar config={avatar} anim={animState} walkPhaseRef={walkPh} progressRef={progress} />
+      <Suspense fallback={null}><Avatar config={avatar} anim={animState} walkPhaseRef={walkPh} progressRef={progress} /></Suspense>
     </group>
+    </>
+  );
+}
+
+function TapRing() {
+  const m = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const k = (performance.now() - tapMarker.t) / 900;
+    const on = k < 1 && !!local.route;
+    m.current!.visible = on;
+    if (on) { m.current!.position.set(tapMarker.x, tapMarker.y, tapMarker.z); m.current!.scale.setScalar(0.6 + k * 0.6); (m.current!.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - k); }
+  });
+  return (
+    <mesh ref={m} rotation-x={-Math.PI / 2} visible={false}>
+      <ringGeometry args={[0.32, 0.42, 32]} />
+      <meshBasicMaterial color="#fff6dc" transparent depthWrite={false} />
+    </mesh>
   );
 }
 

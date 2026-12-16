@@ -120,8 +120,9 @@ export const HALL = {
   cushions: [] as { x: number; z: number }[],
   arhats: [] as { x: number; z: number; ry: number }[],
 };
-for (let row = 0; row < 3; row++) {
-  for (let col = 0; col < 3; col++) {
+// 东西两序各 4 排 × 4 列，常驻的同修（Crowd.tsx）也坐在这些蒲团上
+for (let row = 0; row < 4; row++) {
+  for (let col = 0; col < 4; col++) {
     const z = H.cz - H.d / 2 + 10 + row * 1.7;
     HALL.cushions.push({ x: H.cx - 3.2 - col * 1.6, z }); // 西序
     HALL.cushions.push({ x: H.cx + 3.2 + col * 1.6, z }); // 东序
@@ -161,6 +162,8 @@ for (const b of CHANTANG.benches) COLLIDERS.push({ x0: b.x0, x1: b.x1, z0: b.z0,
 COLLIDERS.push({ ...rectBox(CHANTANG.shrine.x, CHANTANG.shrine.z, 1.6, 2.6), msg: '圣僧像前请问讯' });
 
 // ---- 庭院 ----
+export type TreeKind = 'bai' | 'yinxing' | 'feng';
+export const BRIDGE_HALF = 1.2;
 export const COURTYARD = {
   burner: { x: LAYOUT.burner.cx, z: LAYOUT.burner.cz },
   trees: [
@@ -168,16 +171,38 @@ export const COURTYARD = {
     { x: -9, z: 30, kind: 'bai' }, { x: 9, z: 30, kind: 'bai' }, { x: -20, z: 26, kind: 'yinxing' }, { x: 20, z: 34, kind: 'bai' },
     { x: -18, z: 8, kind: 'bai' }, { x: 16, z: -16, kind: 'bai' }, { x: -16, z: -18, kind: 'bai' }, { x: -24, z: 38, kind: 'bai' },
     { x: 30, z: 36, kind: 'yinxing' }, { x: -28, z: -30, kind: 'bai' }, { x: 30, z: -30, kind: 'bai' },
-  ] as { x: number; z: number; kind: 'bai' | 'yinxing' }[],
+    // 深秋：几棵红枫点缀
+    { x: -22, z: -8, kind: 'feng' }, { x: 18, z: -28, kind: 'feng' }, { x: -20, z: 41, kind: 'feng' }, { x: 13, z: 41, kind: 'feng' },
+    { x: -13, z: 11, kind: 'feng' },
+  ] as { x: number; z: number; kind: TreeKind }[],
   pond: rectBox(0, 38, 8, 3.2),
   bell: { x: LAYOUT.bell.cx, z: LAYOUT.bell.cz },
   drum: { x: LAYOUT.drum.cx, z: LAYOUT.drum.cz },
 };
 COLLIDERS.push({ ...rectBox(COURTYARD.burner.x, COURTYARD.burner.z, 2.2, 2.2), msg: '香炉' });
 for (const t of COURTYARD.trees) COLLIDERS.push(rectBox(t.x, t.z, 1, 1));
-COLLIDERS.push(COURTYARD.pond);
+// 放生池中间架一座石平桥，两边是水
+COLLIDERS.push({ ...COURTYARD.pond, x1: -BRIDGE_HALF }, { ...COURTYARD.pond, x0: BRIDGE_HALF });
+PLATFORMS.push({ x0: -BRIDGE_HALF, x1: BRIDGE_HALF, z0: COURTYARD.pond.z0 - 0.8, z1: COURTYARD.pond.z1 + 0.8, h: 0.4 });
 COLLIDERS.push({ ...rectBox(COURTYARD.bell.x, COURTYARD.bell.z, 6, 6), msg: '钟楼：钟声由寺院按时敲响' });
 COLLIDERS.push({ ...rectBox(COURTYARD.drum.x, COURTYARD.drum.z, 6, 6), msg: '鼓楼：鼓声由寺院按时敲响' });
+
+/** 深秋陈设：石灯、经幢、石凳、菊花盆（都有碰撞） */
+export const DECOR = {
+  lanterns: [[-2.8, 14], [2.8, 14], [-2.8, -4], [2.8, -4], [-2.8, 32], [2.8, 32], [-5.6, 37], [5.6, 37], [-2.8, -9.5], [2.8, -9.5], [21, -14.5], [21, 6.5]] as [number, number][],
+  /** 经幢：大殿前东西各一 */
+  jingchuang: [[-5, -8], [5, -8]] as [number, number][],
+  /** 石凳：x, z, 朝向 */
+  benches: [[-9.6, -6, Math.PI / 2], [9.6, -6, -Math.PI / 2], [-9.6, 10, Math.PI / 2], [9.6, 10, -Math.PI / 2], [-26, 18, 0], [-10, 34, Math.PI / 2]] as [number, number, number][],
+  /** 菊花盆 */
+  mums: [[-3.4, -10.6], [3.4, -10.6], [-4.3, -10.6], [4.3, -10.6], [-1.8, 0.2], [1.8, 0.2], [-1.8, 3.8], [1.8, 3.8], [-5.2, 26.6], [5.2, 26.6]] as [number, number][],
+  bamboo: [[-31, 30], [37, 25], [-31, -20], [-30, 14], [37, -30]] as [number, number][],
+};
+for (const [x, z] of DECOR.lanterns) COLLIDERS.push(rectBox(x, z, 0.8, 0.8));
+for (const [x, z] of DECOR.jingchuang) COLLIDERS.push({ ...rectBox(x, z, 1.6, 1.6), msg: '经幢：刻《佛顶尊胜陀罗尼经》' });
+for (const [x, z, ry] of DECOR.benches) COLLIDERS.push(Math.abs(Math.sin(ry)) > 0.5 ? rectBox(x, z, 0.6, 1.8) : rectBox(x, z, 1.8, 0.6));
+for (const [x, z] of DECOR.mums) COLLIDERS.push(rectBox(x, z, 0.6, 0.6));
+for (const [x, z] of DECOR.bamboo) COLLIDERS.push(rectBox(x, z, 3, 3));
 
 export function floorY(x: number, z: number) {
   let y = 0;
@@ -185,10 +210,18 @@ export function floorY(x: number, z: number) {
   return y;
 }
 
-/** 快速前往：手机上点地图直达 */
+/** 地图上的地点：点一下沿路走过去（不是瞬移）。ry 是到了以后面朝的方向 */
 export const WAYPOINTS = [
   { id: 'shanmen', label: '山门', x: 0, z: 52, ry: Math.PI },
-  { id: 'courtyard', label: '庭院', x: 0, z: 8, ry: Math.PI },
-  { id: 'hall', label: '大雄宝殿', x: H.cx - 6.5, z: H.cz + H.d / 2 - 2.5, ry: Math.PI },
+  { id: 'pond', label: '放生池', x: -1.5, z: 34.6, ry: 0 },
+  { id: 'bell', label: '钟楼', x: 14, z: 29.6, ry: 0 },
+  { id: 'drum', label: '鼓楼', x: -14, z: 29.6, ry: 0 },
+  { id: 'tianwang', label: '天王殿', x: -4, z: 22, ry: Math.PI },
+  { id: 'burner', label: '香炉', x: 0, z: 4.4, ry: Math.PI },
+  { id: 'courtyard', label: '银杏树下', x: -5, z: -4.5, ry: -Math.PI / 2 },
+  { id: 'hall', label: '大雄宝殿', x: H.cx - 6.5, z: H.cz + H.d / 2 - 1.3, ry: Math.PI },
   { id: 'chantang', label: '禅堂', x: C.cx - C.w / 2 + 2.5, z: C.cz - 2, ry: Math.PI / 2 },
+  { id: 'zushi', label: '祖师殿', x: -19.6, z: -4, ry: -Math.PI / 2 },
+  { id: 'qielan', label: '伽蓝殿', x: 18.6, z: 14, ry: Math.PI / 2 },
+  { id: 'bamboo', label: '竹林小径', x: -27, z: 22, ry: -Math.PI / 2 },
 ];

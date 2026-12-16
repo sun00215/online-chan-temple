@@ -8,3 +8,7 @@ createRoot(document.getElementById('root')!).render(<App />);
 import { local, useStore } from './store';
 import { others } from './store';
 (window as any).__dbg = { local, useStore, others };
+import * as intents from './world/intents';
+import * as player from './world/Player';
+(window as any).__dbg.intents = intents;
+(window as any).__dbg.player = player;
