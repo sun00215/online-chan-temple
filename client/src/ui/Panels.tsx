@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState } from 'react';
+import { useStore, now, mySession, local, others } from '../store';
+import { phaseAt, canJoin, makePlan, PHASE_LABEL, sessionEnd } from '../../../shared/session';
+import { joinGroupSession, leaveGroupSession, isOnline } from '../net';
+import { CHANTANG, HALL, WAYPOINTS } from '../world/plan';
+import { teleportTo } from '../world/Player';
+import { XINJING, ETIQUETTE, KAIJING_TIPS, SHUXI_TIPS } from '../texts';
+import { play } from '../audio';
+import { LAYOUT } from '../../../shared/layout';
+
+export function useTick(ms = 500) {
+  const [, set] = useState(0);
+  useEffect(() => { const id = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(id); }, [ms]);
+}
+
+export function fmt(ms: number) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function Sheet({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="sheet" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="sheet-head"><span>{title}</span><button className="x" onClick={onClose}>关闭</button></div>
+      <div className="sheet-body">{children}</div>
+    </div>
+  );
+}
+
+/** 禅堂一支香：全站定时共修 + 独修 */
+export function SessionPanel() {
+  useTick();
+  const st = useStore();
+  const close = () => st.set({ panel: null });
+  const t = now();
+  const g = st.groupPlan;
+  const gInfo = g ? phaseAt(g, t) : null;
+  const mine = mySession();
+  const [sitMin, setSitMin] = useState(20);
+  const [xing, setXing] = useState(true);
+
+  const startSolo = (quick: boolean) => {
+    const plan = makePlan({ id: 's' + Date.now(), startAt: now(), sitMin, xingxiangMin: xing ? 5 : 0, mode: 'solo', quick });
+    st.set({ soloPlan: plan, panel: null });
+    teleportTo(CHANTANG.seats[0][0], CHANTANG.seats[0][1] + 1.2, Math.PI);
+  };
+
+  if (mine) {
+    const info = phaseAt(mine.plan, t);
+    const locked = info && (info.phase === 'zhijing' || info.phase === 'zuoxiang');
+    return (
+      <Sheet title={mine.plan.mode === 'solo' ? '独修 · 一支香' : '随众 · 一支香'} onClose={close}>
+        <p className="big">{info ? PHASE_LABEL[info.phase] : '即将开始'}{info && info.phase !== 'done' && <small>　本段还有 {fmt(info.phaseEnd - t)}</small>}</p>
+        <p className="muted">全程约 {Math.round((sessionEnd(mine.plan) - mine.plan.startAt) / 60000)} 分钟。止静之后请不要离开，确有急事可从侧门安静离开。</p>
+        <div className="row">
+          {locked ? <button onClick={() => leaveQuietly()}>中途离开（走侧门）</button>
+            : <button onClick={() => leaveQuietly()}>{mine.plan.mode === 'solo' ? '结束独修' : '不参加这支香'}</button>}
+          {info?.phase === 'zuoxiang' && <button className="primary" onClick={() => st.set({ minimal: true, panel: null })}>极简坐香画面</button>}
+        </div>
+      </Sheet>
+    );
+  }
+
+  return (
+    <Sheet title="禅堂 · 一支香" onClose={close}>
+      <h4>全站定时共修</h4>
+      {!isOnline() && <p className="muted">现在是独修模式，没有连上多人服务，所以暂时没有定时共修。</p>}
+      {isOnline() && g && (
+        <>
+          <p>
+            {!gInfo ? <>下一支香 <b>{fmt(g.startAt - t)}</b> 后打板</> : <>当前：<b>{PHASE_LABEL[gInfo.phase]}</b>，本段还有 {fmt(gInfo.phaseEnd - t)}</>}
+            　坐香 {Math.round(g.zuoxiangMs / 60000) || 1} 分钟 · 已随众 {st.groupSeats.length} 人
+          </p>
+          {canJoin(g, t) ? <button className="primary" onClick={() => { joinGroupSession(); close(); if (!gInfo) st.say('已登记，打板时请到禅堂'); }}>随众参加</button>
+            : <p className="muted">坐香已经开始，请等下一支香。</p>}
+        </>
+      )}
+      <h4>独修</h4>
+      <div className="row">
+        {[20, 30, 40].map((m) => <button key={m} className={sitMin === m ? 'on' : ''} onClick={() => setSitMin(m)}>坐香 {m} 分钟</button>)}
+      </div>
+      <label className="check"><input type="checkbox" checked={xing} onChange={(e) => setXing(e.target.checked)} /> 先行香 5 分钟</label>
+      <p className="muted">{SHUXI_TIPS}</p>
+      <div className="row">
+        <button className="primary" onClick={() => startSolo(false)}>开始独修</button>
+        <button onClick={() => startSolo(true)}>快速体验（约 2 分半）</button>
+      </div>
+    </Sheet>
+  );
+}
+
+export function leaveQuietly() {
+  const st = useStore.getState();
+  const mine = mySession();
+  if (!mine) return;
+  if (mine.plan.mode === 'solo') st.set({ soloPlan: null, minimal: false });
+  else { leaveGroupSession(); st.set({ mySeat: -1, minimal: false }); }
+  const info = phaseAt(mine.plan, now());
+  if (info && (info.phase === 'zhijing' || info.phase === 'zuoxiang' || info.phase === 'xingxiang')) {
+    local.locked = false;
+    local.teleport = { x: CHANTANG.sideOutside.x, z: CHANTANG.sideOutside.z, ry: -Math.PI / 2 };
+  }
+  st.set({ panel: null });
+}
+
+/** 大殿诵经：心经，屏幕滚动经文，木鱼一字一声 */
+export function ChantPanel() {
+  const st = useStore();
+  const [speed, setSpeed] = useState<'slow' | 'mid'>('slow');
+  const [idx, setIdx] = useState(-1);
+  const timer = useRef<number | null>(null);
+  const chars = useRef<string[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+
+  // 经题单独一行；标点不敲木鱼
+  const flat = XINJING.title + '\n' + XINJING.body + XINJING.ending.map((x) => x + '。').join('');
+
+  const stop = () => {
+    if (timer.current) clearInterval(timer.current); timer.current = null; setIdx(-1);
+    st.set({ chanting: false });
+  };
+  const start = () => {
+    // 找最近的空拜垫，坐下面向佛像
+    let best = HALL.cushions[0], bd = 1e9;
+    for (const c of HALL.cushions) {
+      const occupied = [...others.values()].some((o) => Math.hypot(o.x - c.x, o.z - c.z) < 0.5);
+      const d = Math.hypot(c.x - local.x, c.z - local.z);
+      if (!occupied && d < bd) { bd = d; best = c; }
+    }
+    teleportTo(best.x, best.z, Math.PI);
+    chars.current = [...flat];
+    st.set({ chanting: true });
+    let i = 0; setIdx(0);
+    const step = speed === 'slow' ? 720 : 520;
+    timer.current = window.setInterval(() => {
+      const ch = chars.current[i];
+      if (ch && !'，。：\n'.includes(ch)) play('muyu');
+      i++;
+      if (i >= chars.current.length) { stop(); st.say('诵经圆满。愿以此功德，普及于一切'); return; }
+      setIdx(i);
+    }, step);
+  };
+  useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
+  useEffect(() => {
+    const el = box.current?.querySelector('.cur');
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [idx]);
+
+  return (
+    <Sheet title="大雄宝殿 · 诵经" onClose={() => { stop(); st.set({ panel: null }); }}>
+      {idx < 0 && (
+        <>
+          <p>《{XINJING.title}》　{XINJING.translator}　约 3 分钟</p>
+          <p className="muted">大悲咒（约 10 分钟）与完整早课（约 60 分钟）还在准备，经文需请法师校对后上线。</p>
+          <div className="row">
+            <button className={speed === 'slow' ? 'on' : ''} onClick={() => setSpeed('slow')}>缓</button>
+            <button className={speed === 'mid' ? 'on' : ''} onClick={() => setSpeed('mid')}>中</button>
+            <button className="primary" onClick={start}>就拜垫，开始诵经</button>
+          </div>
+        </>
+      )}
+      {idx >= 0 && (
+        <>
+          <div className="sutra" ref={box}>
+            {[...flat].map((c, i) => c === '\n' ? <br key={i} /> : <span key={i} className={i === idx ? 'cur' : i < idx ? 'done' : ''}>{c}</span>)}
+          </div>
+          <div className="row"><button onClick={stop}>停止</button></div>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+export function EtiquettePanel() {
+  const set = useStore((s) => s.set);
+  return (
+    <Sheet title="寺院礼仪" onClose={() => set({ panel: null })}>
+      <ul className="rules">{ETIQUETTE.map((r) => <li key={r}>{r}</li>)}</ul>
+    </Sheet>
+  );
+}
+
+export function MapPanel() {
+  const set = useStore((s) => s.set);
+  const go = (w: (typeof WAYPOINTS)[number]) => {
+    if (w.id === 'chantang') {
+      const g = useStore.getState().groupPlan; const p = g ? phaseAt(g, now()) : null;
+      if (!mySession() && p && (p.phase === 'zhijing' || p.phase === 'zuoxiang')) { useStore.getState().say('坐香中，请等下一支香'); return; }
+    }
+    teleportTo(w.x, w.z, w.ry); set({ panel: null });
+  };
+  const L = LAYOUT;
+  return (
+    <Sheet title="寺院地图" onClose={() => set({ panel: null })}>
+      <svg viewBox="-36 -46 78 110" className="map">
+        <rect x={L.wall.x0} y={L.wall.z0} width={L.wall.x1 - L.wall.x0} height={L.wall.z1 - L.wall.z0} className="m-wall" />
+        {[['山门', L.shanmen], ['天王殿', L.tianwang], ['大雄宝殿', L.hall], ['禅堂', L.chantang]].map(([n, b]: any) => (
+          <g key={n}><rect x={b.cx - b.w / 2} y={b.cz - b.d / 2} width={b.w} height={b.d} className="m-b" /><text x={b.cx} y={b.cz + 1.5}>{n}</text></g>
+        ))}
+        <circle cx={local.x} cy={local.z} r={1.6} className="m-me" />
+      </svg>
+      <div className="row">{WAYPOINTS.map((w) => <button key={w.id} onClick={() => go(w)}>{w.label}</button>)}</div>
+    </Sheet>
+  );
+}
+
+/** 坐香时的极简画面：只留佛像轮廓、计时与同修人数；3D 渲染暂停，省电 */
+export function MinimalSit() {
+  useTick(1000);
+  const st = useStore();
+  const mine = mySession();
+  const [count, setCount] = useState(0);
+  if (!mine) return null;
+  const info = phaseAt(mine.plan, now());
+  if (!info) return null;
+  const n = mine.plan.mode === 'solo' ? 1 : st.groupSeats.length;
+  return (
+    <div className="minimal" onPointerDown={(e) => e.stopPropagation()}>
+      <svg viewBox="0 0 100 100" className="silhouette" aria-hidden>
+        <circle cx="50" cy="40" r="26" className="halo" />
+        <path d="M50 22c-5 0-8 4-8 9s3 9 8 9 8-4 8-9-3-9-8-9zM34 52c3-6 9-9 16-9s13 3 16 9l4 14c6 1 12 4 12 9H18c0-5 6-8 12-9z" />
+      </svg>
+      <div className="m-phase">{PHASE_LABEL[info.phase]}</div>
+      {st.showTimer && info.phase !== 'done' && <div className="m-time">{fmt(info.phaseEnd - now())}</div>}
+      <div className="m-count">{n > 1 ? `${n} 位同修在堂` : '独修'}</div>
+      {info.phase === 'zuoxiang' && (
+        <button className="m-shuxi" onClick={() => setCount((c) => (c % 10) + 1)}>{count ? `数息 ${'一二三四五六七八九十'[count - 1]}` : '数息（可轻点计数，可不用）'}</button>
+      )}
+      {info.phase === 'kaijing' && <p className="m-tip">{KAIJING_TIPS}</p>}
+      <div className="m-actions">
+        <button onClick={() => st.set({ showTimer: !st.showTimer })}>{st.showTimer ? '隐藏计时' : '显示计时'}</button>
+        <button onClick={() => st.set({ minimal: false })}>回到禅堂画面</button>
+        <button onClick={() => leaveQuietly()}>中途离开</button>
+      </div>
+    </div>
+  );
+}
+
+export function KaijingTip() {
+  useTick(1000);
+  const mine = mySession();
+  const minimal = useStore((s) => s.minimal);
+  if (!mine || minimal) return null;
+  const info = phaseAt(mine.plan, now());
+  if (info?.phase !== 'kaijing') return null;
+  return <div className="tip-card">{KAIJING_TIPS}</div>;
+}
