@@ -46,49 +46,50 @@ export function hipRoof(w: number, d: number, h: number, lift = 0.5, nu = 14, nv
 }
 function v(x: number, z: number, y = 0) { return new THREE.Vector3(x, y, z); }
 
-/** 瓦垄纹理 */
+/** 瓦垄纹理：卡通化的粗瓦垄，两色交替 */
 export function tileTexture(color: string) {
   const c = document.createElement('canvas');
   c.width = 64; c.height = 64;
   const g = c.getContext('2d')!;
   g.fillStyle = color; g.fillRect(0, 0, 64, 64);
-  for (let x = 0; x < 64; x += 8) {
-    const grd = g.createLinearGradient(x, 0, x + 8, 0);
-    grd.addColorStop(0, 'rgba(0,0,0,0.35)'); grd.addColorStop(0.5, 'rgba(255,255,255,0.12)'); grd.addColorStop(1, 'rgba(0,0,0,0.35)');
-    g.fillStyle = grd; g.fillRect(x, 0, 8, 64);
-  }
+  g.fillStyle = 'rgba(0,0,0,0.16)';
+  for (let x = 0; x < 64; x += 16) g.fillRect(x + 11, 0, 5, 64);
+  g.fillStyle = 'rgba(255,255,255,0.10)';
+  for (let x = 0; x < 64; x += 16) g.fillRect(x + 2, 0, 4, 64);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** 门窗格扇纹理 */
-export function latticeTexture(color = '#6e1f18') {
+/** 门窗格扇：简化成几根粗棂条 */
+export function latticeTexture(color = '#a8392e') {
   const c = document.createElement('canvas');
   c.width = 64; c.height = 128;
   const g = c.getContext('2d')!;
   g.fillStyle = color; g.fillRect(0, 0, 64, 128);
-  g.strokeStyle = 'rgba(20,8,4,0.8)'; g.lineWidth = 2;
-  for (let x = 6; x < 64; x += 8) { g.beginPath(); g.moveTo(x, 6); g.lineTo(x, 80); g.stroke(); }
-  for (let y = 6; y < 80; y += 8) { g.beginPath(); g.moveTo(6, y); g.lineTo(58, y); g.stroke(); }
-  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(6, 88, 52, 32);
-  g.strokeRect(2, 2, 60, 124);
+  g.fillStyle = 'rgba(255,236,200,0.20)';
+  g.fillRect(8, 8, 48, 66);
+  g.strokeStyle = 'rgba(60,20,10,0.55)'; g.lineWidth = 3;
+  for (let x = 20; x < 56; x += 12) { g.beginPath(); g.moveTo(x, 8); g.lineTo(x, 74); g.stroke(); }
+  for (let y = 24; y < 74; y += 16) { g.beginPath(); g.moveTo(8, y); g.lineTo(56, y); g.stroke(); }
+  g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(8, 86, 48, 32);
+  g.lineWidth = 4; g.strokeRect(2, 2, 60, 124);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** 青石板地面纹理 */
+/** 庭院铺地：大块方砖，细缝 */
 export function stoneTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#8d8f8a'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#d2c7ae'; g.fillRect(0, 0, 128, 128);
   for (let y = 0; y < 128; y += 32) for (let x = 0; x < 128; x += 32) {
-    const k = 130 + Math.random() * 20;
-    g.fillStyle = `rgb(${k},${k + 2},${k - 4})`;
-    g.fillRect(x + 1, y + 1, 30, 30);
+    const k = Math.random() * 8;
+    g.fillStyle = `rgb(${233 - k},${224 - k},${204 - k})`;
+    g.fillRect(x + 1.5, y + 1.5, 29, 29);
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;

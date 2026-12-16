@@ -3,8 +3,8 @@ import { useStore, now, mySession, local, others } from '../store';
 import { phaseAt, canJoin, makePlan, PHASE_LABEL, sessionEnd } from '../../../shared/session';
 import { joinGroupSession, leaveGroupSession, isOnline } from '../net';
 import { CHANTANG, HALL, WAYPOINTS } from '../world/plan';
-import { teleportTo } from '../world/Player';
-import { XINJING, ETIQUETTE, KAIJING_TIPS, SHUXI_TIPS } from '../texts';
+import { teleportTo, standUp, startLibai } from '../world/Player';
+import { XINJING, ETIQUETTE, KAIJING_TIPS, SHUXI_TIPS, METHODS } from '../texts';
 import { play } from '../audio';
 import { LAYOUT } from '../../../shared/layout';
 
@@ -121,14 +121,7 @@ export function ChantPanel() {
     st.set({ chanting: false });
   };
   const start = () => {
-    // 找最近的空拜垫，坐下面向佛像
-    let best = HALL.cushions[0], bd = 1e9;
-    for (const c of HALL.cushions) {
-      const occupied = [...others.values()].some((o) => Math.hypot(o.x - c.x, o.z - c.z) < 0.5);
-      const d = Math.hypot(c.x - local.x, c.z - local.z);
-      if (!occupied && d < bd) { bd = d; best = c; }
-    }
-    teleportTo(best.x, best.z, Math.PI);
+    if (local.cushion < 0) { st.say('请先坐上蒲团'); return; }
     chars.current = [...flat];
     st.set({ chanting: true });
     let i = 0; setIdx(0);
@@ -148,7 +141,7 @@ export function ChantPanel() {
   }, [idx]);
 
   return (
-    <Sheet title="大雄宝殿 · 诵经" onClose={() => { stop(); st.set({ panel: null }); }}>
+    <Sheet title="大雄宝殿 · 诵经" onClose={() => { stop(); st.set({ panel: local.cushion >= 0 ? 'cushion' : null }); }}>
       {idx < 0 && (
         <>
           <p>《{XINJING.title}》　{XINJING.translator}　约 3 分钟</p>
@@ -156,7 +149,7 @@ export function ChantPanel() {
           <div className="row">
             <button className={speed === 'slow' ? 'on' : ''} onClick={() => setSpeed('slow')}>缓</button>
             <button className={speed === 'mid' ? 'on' : ''} onClick={() => setSpeed('mid')}>中</button>
-            <button className="primary" onClick={start}>就拜垫，开始诵经</button>
+            <button className="primary" onClick={start}>开始诵经</button>
           </div>
         </>
       )}
@@ -211,10 +204,12 @@ export function MinimalSit() {
   const st = useStore();
   const mine = mySession();
   const [count, setCount] = useState(0);
-  if (!mine) return null;
-  const info = phaseAt(mine.plan, now());
+  const self = st.selfSit;
+  if (!mine && !self) return null;
+  const info = mine ? phaseAt(mine.plan, now())
+    : { phase: (now() < self!.endAt ? 'zuoxiang' : 'kaijing') as 'zuoxiang' | 'kaijing', phaseEnd: self!.endAt, phaseStart: self!.startAt, t: 0 };
   if (!info) return null;
-  const n = mine.plan.mode === 'solo' ? 1 : st.groupSeats.length;
+  const n = !mine || mine.plan.mode === 'solo' ? 1 : st.groupSeats.length;
   return (
     <div className="minimal" onPointerDown={(e) => e.stopPropagation()}>
       <svg viewBox="0 0 100 100" className="silhouette" aria-hidden>
@@ -223,15 +218,15 @@ export function MinimalSit() {
       </svg>
       <div className="m-phase">{PHASE_LABEL[info.phase]}</div>
       {st.showTimer && info.phase !== 'done' && <div className="m-time">{fmt(info.phaseEnd - now())}</div>}
-      <div className="m-count">{n > 1 ? `${n} 位同修在堂` : '独修'}</div>
+      <div className="m-count">{n > 1 ? `${n} 位同修在堂` : self ? `大殿静坐 · ${METHODS[self.method].label}` : '独修'}</div>
       {info.phase === 'zuoxiang' && (
         <button className="m-shuxi" onClick={() => setCount((c) => (c % 10) + 1)}>{count ? `数息 ${'一二三四五六七八九十'[count - 1]}` : '数息（可轻点计数，可不用）'}</button>
       )}
       {info.phase === 'kaijing' && <p className="m-tip">{KAIJING_TIPS}</p>}
       <div className="m-actions">
         <button onClick={() => st.set({ showTimer: !st.showTimer })}>{st.showTimer ? '隐藏计时' : '显示计时'}</button>
-        <button onClick={() => st.set({ minimal: false })}>回到禅堂画面</button>
-        <button onClick={() => leaveQuietly()}>中途离开</button>
+        <button onClick={() => st.set({ minimal: false })}>{mine ? '回到禅堂画面' : '回到大殿画面'}</button>
+        {mine ? <button onClick={() => leaveQuietly()}>中途离开</button> : <button onClick={() => endSelfSit()}>出定</button>}
       </div>
     </div>
   );
@@ -245,4 +240,62 @@ export function KaijingTip() {
   const info = phaseAt(mine.plan, now());
   if (info?.phase !== 'kaijing') return null;
   return <div className="tip-card">{KAIJING_TIPS}</div>;
+}
+
+export function endSelfSit() {
+  const st = useStore.getState();
+  if (!st.selfSit) return;
+  play('yinqing');
+  st.set({ selfSit: null, minimal: false });
+}
+
+/** 坐在大殿蒲团上：自己选做什么 */
+export function CushionPanel() {
+  useTick(1000);
+  const st = useStore();
+  const [min, setMin] = useState(10);
+  const [method, setMethod] = useState<keyof typeof METHODS>('shuxi');
+  if (st.cushion < 0) return null;
+  const self = st.selfSit;
+  const startSit = () => {
+    const t = now();
+    // 引磬三声起坐
+    play('yinqing'); play('yinqing', 1.6); play('yinqing', 3.2);
+    st.set({ selfSit: { startAt: t, endAt: t + min * 60_000, method } });
+  };
+  return (
+    <Sheet title="大雄宝殿 · 蒲团" onClose={() => st.set({ panel: null })}>
+      {self ? (
+        <>
+          <p className="big">静坐中<small>　{METHODS[self.method].label} · 还有 {fmt(self.endAt - now())}</small></p>
+          <p className="muted">{METHODS[self.method].tip}</p>
+          <div className="row">
+            <button className="primary" onClick={() => st.set({ minimal: true, panel: null })}>极简画面</button>
+            <button onClick={endSelfSit}>出定</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <h4>静坐</h4>
+          <div className="row">
+            {(Object.keys(METHODS) as (keyof typeof METHODS)[]).map((m) => (
+              <button key={m} className={method === m ? 'on' : ''} onClick={() => setMethod(m)}>{METHODS[m].label}</button>
+            ))}
+          </div>
+          <p className="muted small">{METHODS[method].tip}</p>
+          <div className="row">
+            {[5, 10, 20, 30].map((m) => <button key={m} className={min === m ? 'on' : ''} onClick={() => setMin(m)}>{m} 分钟</button>)}
+            <button className="primary" onClick={startSit}>开始静坐</button>
+          </div>
+          <h4>诵经与礼佛</h4>
+          <div className="row">
+            <button onClick={() => st.set({ panel: 'chant' })}>诵《心经》</button>
+            <button onClick={() => { startLibai(); st.say('顶礼三拜'); st.set({ panel: null }); }}>礼佛三拜</button>
+            <button onClick={() => standUp()}>起身</button>
+          </div>
+          <p className="muted small">话头禅需要老师当面指导，这里只介绍不教学。</p>
+        </>
+      )}
+    </Sheet>
+  );
 }

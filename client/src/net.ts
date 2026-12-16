@@ -1,5 +1,6 @@
 import { Client, Room } from 'colyseus.js';
-import { useStore, local, others, type PlayerView } from './store';
+import { useStore, local, others, type PlayerView, type AvatarConfig } from './store';
+import { parseAvatar } from './world/Avatar';
 
 let room: Room | null = null;
 
@@ -9,7 +10,8 @@ export function serverUrl(): string | null {
   return q || (import.meta.env.VITE_SERVER_URL as string | undefined) || null;
 }
 
-export async function connect(name: string, avatar: string) {
+export async function connect(name: string, avatarCfg: AvatarConfig) {
+  const avatar = JSON.stringify(avatarCfg);
   const url = serverUrl();
   const st = useStore.getState();
   if (!url) { st.set({ net: 'offline' }); return; }
@@ -48,10 +50,12 @@ function bind(r: Room) {
       p.onChange(refreshSeats);
       return;
     }
-    const v: PlayerView = { id, name: p.name, avatar: p.avatar, x: p.x, z: p.z, ry: p.ry, anim: p.anim, zone: p.zone, seat: p.seat, chat: p.chat };
+    let rawAvatar = p.avatar;
+    const v: PlayerView = { id, name: p.name, avatar: parseAvatar(p.avatar), x: p.x, z: p.z, ry: p.ry, anim: p.anim, zone: p.zone, seat: p.seat, chat: p.chat };
     others.set(id, v);
     p.onChange(() => {
-      Object.assign(v, { x: p.x, z: p.z, ry: p.ry, anim: p.anim, zone: p.zone, seat: p.seat, chat: p.chat, name: p.name, avatar: p.avatar });
+      Object.assign(v, { x: p.x, z: p.z, ry: p.ry, anim: p.anim, zone: p.zone, seat: p.seat, chat: p.chat, name: p.name });
+      if (p.avatar !== rawAvatar) { rawAvatar = p.avatar; v.avatar = parseAvatar(p.avatar); st().set({ othersVersion: st().othersVersion + 1 }); }
       refreshSeats();
     });
     st().set({ othersVersion: st().othersVersion + 1 });

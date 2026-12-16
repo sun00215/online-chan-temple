@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useStore, now, mySession, isPhone } from '../store';
 import { phaseAt, PHASE_LABEL } from '../../../shared/session';
 import { play, playBanSequence } from '../audio';
+import { KAIJING_TIPS } from '../texts';
 
 /**
  * 一支香的“维那”：盯着时间线，在阶段切换时敲法器、给提示。
@@ -38,6 +39,13 @@ export function Director() {
           st.say('一支香圆满');
           if (plan.mode === 'solo') st.set({ soloPlan: null });
         }
+      }
+      // 大殿个人静坐：时间到了敲引磬
+      if (st.selfSit && t >= st.selfSit.endAt && !last.current['self-' + st.selfSit.startAt]) {
+        last.current['self-' + st.selfSit.startAt] = 'done';
+        play('yinqing'); play('yinqing', 1.6);
+        st.say(KAIJING_TIPS);
+        st.set({ selfSit: null, minimal: false });
       }
     }, 250);
     return () => clearInterval(id);

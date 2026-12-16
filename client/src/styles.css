@@ -79,3 +79,16 @@ input { font: inherit; padding: 8px 10px; border: 1px solid #b9a888; border-radi
 
 .nametag { color: #f3ead6; font-size: 14px; text-shadow: 0 1px 2px #000; white-space: nowrap; text-align: center; }
 .bubble { background: rgba(239,230,210,0.92); color: var(--ink); padding: 3px 8px; border-radius: 8px; margin: 0 auto 3px; text-shadow: none; width: max-content; max-width: 14em; white-space: normal; }
+
+.select-card { max-width: 820px; }
+.select-grid { grid-template-columns: 260px 1fr; }
+.preview { height: 300px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chips.center { justify-content: center; margin-top: 8px; }
+.chips button { padding: 5px 10px; min-height: 34px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.tabs { display: flex; gap: 0; margin: 4px 0 8px; border-bottom: 1px solid #cdbf9f; }
+.tabs button { border: 0; border-radius: 6px 6px 0 0; background: transparent; padding: 6px 16px; }
+.tabs button.on { background: var(--paper2); box-shadow: none; font-weight: bold; }
+.opt-label { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.opts { min-height: 230px; }
+@media (max-width: 600px) { .select-grid { grid-template-columns: 1fr; } .preview { height: 200px; } .opts { min-height: 0; } }

@@ -28,3 +28,9 @@ export const ETIQUETTE = [
 export const KAIJING_TIPS = '开静。先不急着起身：搓热双掌，依次按摩眼、面、颈、肩，再揉开双腿，缓缓下座。';
 
 export const SHUXI_TIPS = '数息：默数呼气，从一数到十，再从头数起。数乱了，回到一。';
+
+export const METHODS = {
+  shuxi: { label: '数息', tip: '默数呼气，从一数到十，再从头数起。数乱了，回到一。' },
+  suixi: { label: '随息', tip: '不数，只清楚地知道气息的出入。' },
+  mozhao: { label: '默照', tip: '只是坐着，清楚觉照当下，不加引导。' },
+} as const;

@@ -18,23 +18,23 @@ export interface BuildingSpec {
 const WALL_T = 0.4;
 
 export const BUILDINGS: BuildingSpec[] = [
-  { id: 'shanmen', name: '山门', ...at(LAYOUT.shanmen), wallH: 5, platformH: 0.5, roof: 'hip', roofColor: '#4a4f55', wallColor: '#b33a2b',
+  { id: 'shanmen', name: '山门', ...at(LAYOUT.shanmen), wallH: 5, platformH: 0.5, roof: 'hip', roofColor: '#5f6d7a', wallColor: '#c7503f',
     doors: [{ side: 's', offset: 0, width: 2.6 }, { side: 's', offset: -4.2, width: 2 }, { side: 's', offset: 4.2, width: 2 },
             { side: 'n', offset: 0, width: 2.6 }, { side: 'n', offset: -4.2, width: 2 }, { side: 'n', offset: 4.2, width: 2 }], interior: true },
-  { id: 'tianwang', name: '天王殿', ...at(LAYOUT.tianwang), wallH: 5.5, platformH: 0.6, roof: 'hip', roofColor: '#4a4f55', wallColor: '#b33a2b',
+  { id: 'tianwang', name: '天王殿', ...at(LAYOUT.tianwang), wallH: 5.5, platformH: 0.6, roof: 'hip', roofColor: '#5f6d7a', wallColor: '#c7503f',
     doors: [{ side: 's', offset: -4, width: 2.2 }, { side: 's', offset: 4, width: 2.2 }, { side: 's', offset: 0, width: 2.6, closed: true, reserved: '中门平日不开，请走两侧门' },
             { side: 'n', offset: -4, width: 2.2 }, { side: 'n', offset: 4, width: 2.2 }], interior: true, painted: true },
-  { id: 'hall', name: '大雄宝殿', ...at(LAYOUT.hall), wallH: 7.5, platformH: 1.0, roof: 'double', roofColor: '#c99a2e', wallColor: '#8a2c24',
+  { id: 'hall', name: '大雄宝殿', ...at(LAYOUT.hall), wallH: 7.5, platformH: 1.0, roof: 'double', roofColor: '#e3a83c', wallColor: '#b8433a',
     doors: [{ side: 's', offset: 0, width: 3.2, closed: true, reserved: '中门留给住持，请从两侧门进殿' },
             { side: 's', offset: -6.5, width: 2.4 }, { side: 's', offset: 6.5, width: 2.4 }], interior: true, painted: true },
-  { id: 'chantang', name: '禅堂', ...at(LAYOUT.chantang), wallH: 5.5, platformH: 0.5, roof: 'hip', roofColor: '#3e4247', wallColor: '#8a6a4a',
+  { id: 'chantang', name: '禅堂', ...at(LAYOUT.chantang), wallH: 5.5, platformH: 0.5, roof: 'hip', roofColor: '#4f5b66', wallColor: '#b98a5e',
     doors: [{ side: 'w', offset: -2, width: 2.2 }, { side: 'w', offset: 5.6, width: 1.2 }], interior: true },
   // 以下首版只做外观
-  { id: 'fatang', name: '法堂', cx: 0, cz: -38, w: 20, d: 8, wallH: 6, platformH: 0.8, roof: 'hip', roofColor: '#4a4f55', wallColor: '#a8322a',
+  { id: 'fatang', name: '法堂', cx: 0, cz: -38, w: 20, d: 8, wallH: 6, platformH: 0.8, roof: 'hip', roofColor: '#5f6d7a', wallColor: '#c7503f',
     doors: [{ side: 's', offset: 0, width: 3, closed: true }, { side: 's', offset: -5, width: 2.2, closed: true }, { side: 's', offset: 5, width: 2.2, closed: true }], interior: false, painted: true },
-  { id: 'zushi', name: '祖师殿', cx: -26, cz: -4, w: 10, d: 12, wallH: 5, platformH: 0.5, roof: 'hip', roofColor: '#4a4f55', wallColor: '#a8322a',
+  { id: 'zushi', name: '祖师殿', cx: -26, cz: -4, w: 10, d: 12, wallH: 5, platformH: 0.5, roof: 'hip', roofColor: '#5f6d7a', wallColor: '#c7503f',
     doors: [{ side: 'e', offset: 0, width: 2.4, closed: true }], interior: false },
-  { id: 'qielan', name: '伽蓝殿', cx: 24, cz: 14, w: 9, d: 7, wallH: 4.5, platformH: 0.4, roof: 'hip', roofColor: '#4a4f55', wallColor: '#a8322a',
+  { id: 'qielan', name: '伽蓝殿', cx: 24, cz: 14, w: 9, d: 7, wallH: 4.5, platformH: 0.4, roof: 'hip', roofColor: '#5f6d7a', wallColor: '#c7503f',
     doors: [{ side: 'w', offset: 0, width: 2.2, closed: true }], interior: false },
 ];
 

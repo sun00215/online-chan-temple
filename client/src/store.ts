@@ -2,13 +2,18 @@ import { create } from 'zustand';
 import type { SessionPlan } from '../../shared/session';
 import { LAYOUT, type Zone } from '../../shared/layout';
 
-export type Anim = 'idle' | 'walk' | 'heshi' | 'wenxun' | 'sit';
-export type AvatarId = 'haiqing-black' | 'haiqing-brown' | 'jushi-grey' | 'jushi-white';
+import { DEFAULT_AVATAR, type AvatarConfig, type Anim } from './world/Avatar';
+export type { Anim, AvatarConfig };
+
+function loadAvatar(): AvatarConfig {
+  try { const v = JSON.parse(localStorage.getItem('chan.avatar') ?? ''); return { ...DEFAULT_AVATAR, ...v }; } catch { return DEFAULT_AVATAR; }
+}
+function loadName(): string { try { return localStorage.getItem('chan.name') ?? ''; } catch { return ''; } }
 
 export interface PlayerView {
   id: string;
   name: string;
-  avatar: AvatarId;
+  avatar: AvatarConfig;
   x: number; z: number; ry: number;
   anim: Anim;
   zone: Zone;
@@ -24,6 +29,15 @@ export const local = {
   locked: false,    // 一支香中由流程接管位置
   camYaw: 0, camPitch: 0.35, camDist: typeof window !== 'undefined' && window.innerWidth < window.innerHeight ? 9.5 : 7,
   teleport: null as null | { x: number; z: number; ry: number },
+  /** 跨门槛：从门槛一侧走到另一侧 */
+  step: null as null | { fx: number; fz: number; tx: number; tz: number; t0: number; dur: number },
+  /** 当前动作的进度 0..1（跨门槛、礼佛用） */
+  progress: 0,
+  /** 自动走向某个蒲团 */
+  walkTo: null as null | { x: number; z: number; cushion: number; since: number },
+  /** 坐在大殿第几个蒲团上，-1 为没有 */
+  cushion: -1,
+  libai: null as null | { t0: number; dur: number },
 };
 
 /** 其他同修：同样放在可变对象里，由网络回调更新 */
@@ -34,7 +48,7 @@ export type NetStatus = 'offline' | 'connecting' | 'online';
 interface UIState {
   entered: boolean;
   name: string;
-  avatar: AvatarId;
+  avatar: AvatarConfig;
   net: NetStatus;
   serverOffset: number;          // 服务器时间 - 本地时间
   zone: Zone;
@@ -49,15 +63,17 @@ interface UIState {
   showTimer: boolean;
   chanting: boolean;
   sound: boolean;
-  panel: null | 'session' | 'chant' | 'etiquette' | 'map';
+  panel: null | 'session' | 'chant' | 'etiquette' | 'map' | 'cushion';
+  cushion: number;               // 坐在大殿哪个蒲团上
+  selfSit: null | { startAt: number; endAt: number; method: 'shuxi' | 'suixi' | 'mozhao' };
   set: (p: Partial<UIState>) => void;
   say: (text: string) => void;
 }
 
 export const useStore = create<UIState>((set) => ({
   entered: false,
-  name: '',
-  avatar: 'haiqing-black',
+  name: loadName(),
+  avatar: loadAvatar(),
   net: 'offline',
   serverOffset: 0,
   zone: 'shanmen',
@@ -73,6 +89,8 @@ export const useStore = create<UIState>((set) => ({
   chanting: false,
   sound: true,
   panel: null,
+  cushion: -1,
+  selfSit: null,
   set: (p) => set(p),
   say: (text) => set({ notice: text, noticeAt: Date.now() }),
 }));

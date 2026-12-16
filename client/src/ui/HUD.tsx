@@ -2,9 +2,9 @@ import { useRef, useState } from 'react';
 import { useStore, isTouch, now, mySession, others } from '../store';
 import { ZONE_LABEL, CHAT_ZONES } from '../../../shared/layout';
 import { phaseAt, PHASE_LABEL } from '../../../shared/session';
-import { gesture, input } from '../world/Player';
+import { gesture, input, requestCushion, nearestFreeCushion, standUp } from '../world/Player';
 import { sendChat, isOnline } from '../net';
-import { SessionPanel, ChantPanel, EtiquettePanel, MapPanel, MinimalSit, KaijingTip, useTick, fmt } from './Panels';
+import { SessionPanel, ChantPanel, EtiquettePanel, MapPanel, MinimalSit, KaijingTip, CushionPanel, useTick, fmt } from './Panels';
 import { dayLight } from '../world/Scene';
 
 function timeOfDay() {
@@ -33,6 +33,7 @@ export function HUD() {
         {g && st.net === 'online' && (
           <div className="chip">禅堂 · {gInfo ? `${PHASE_LABEL[gInfo.phase]} ${gInfo.phase !== 'done' ? fmt(gInfo.phaseEnd - t) : ''}` : `下一支香 ${fmt(g.startAt - t)}`}</div>
         )}
+        {st.selfSit && <div className="chip mine">大殿静坐 · {fmt(st.selfSit.endAt - t)}</div>}
         {mine && <div className="chip mine">{mine.plan.mode === 'solo' ? '独修中' : '随众中'} · {(() => { const i = phaseAt(mine.plan, t); return i ? PHASE_LABEL[i.phase] : ''; })()}</div>}
       </div>
       <div className="top-right">
@@ -43,13 +44,15 @@ export function HUD() {
       {notice && <div className="notice">{notice}</div>}
       <KaijingTip />
 
-      {isTouch && !mine && !st.chanting && <Joystick />}
-      {!isTouch && !st.panel && !mine && <div className="keys-hint">W A S D 或方向键行走 · 拖动画面转视角 · 滚轮远近</div>}
+      {isTouch && !mine && !st.chanting && !st.selfSit && <Joystick />}
+      {!isTouch && !st.panel && !mine && <div className="keys-hint">W A S D 或方向键行走 · 拖动画面转视角 · 滚轮远近{zone === 'hall' ? ' · 点蒲团可坐下' : ''}</div>}
 
       <div className="bottom-right">
-        {zone === 'hall' && !mine && <button className="ctx" onClick={() => st.set({ panel: 'chant' })}>诵经</button>}
+        {zone === 'hall' && !mine && st.cushion < 0 && <button className="ctx" onClick={() => { const i = nearestFreeCushion(99); if (i >= 0) requestCushion(i); else st.say('蒲团都有人了'); }}>坐上蒲团</button>}
+        {st.cushion >= 0 && <button className="ctx" onClick={() => st.set({ panel: 'cushion' })}>蒲团</button>}
+        {st.cushion >= 0 && !st.selfSit && !st.chanting && <button onClick={() => standUp()}>起身</button>}
         {(nearChantang || mine) && <button className="ctx" onClick={() => st.set({ panel: 'session' })}>一支香</button>}
-        {!mine && !st.chanting && <>
+        {!mine && !st.chanting && st.cushion < 0 && <>
           <button onClick={() => gesture('heshi')}>合掌</button>
           <button onClick={() => gesture('wenxun')}>问讯</button>
         </>}
@@ -60,6 +63,7 @@ export function HUD() {
       {st.panel === 'chant' && <ChantPanel />}
       {st.panel === 'etiquette' && <EtiquettePanel />}
       {st.panel === 'map' && <MapPanel />}
+      {st.panel === 'cushion' && <CushionPanel />}
       {st.minimal && <MinimalSit />}
     </div>
   );

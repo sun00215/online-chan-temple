@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { local, useStore, now, mySession } from '../store';
-import { Avatar } from './Avatar';
-import { COLLIDERS, THRESHOLDS, OUTER, floorY, CHANTANG, BUILDINGS, COURTYARD, type Collider } from './plan';
+import { local, useStore, now, mySession, others } from '../store';
+import { Avatar, type Anim } from './Avatar';
+import { COLLIDERS, THRESHOLDS, OUTER, floorY, CHANTANG, BUILDINGS, COURTYARD, HALL, type Collider, type Threshold } from './plan';
 import { LAYOUT, zoneAt, inBox } from '../../../shared/layout';
 import { phaseAt } from '../../../shared/session';
 import { sessionPose, walkPhase } from './choreo';
@@ -12,20 +12,27 @@ import { sendMove } from '../net';
 /** 键盘与触控摇杆共用的输入 */
 export const input = { fx: 0, fz: 0, keys: new Set<string>() };
 
-const R = 0.35;
-const SPEED = 2.6; // 米/秒：寺院里缓步慢行
+const R = 0.32;
+const SPEED = 2.4;      // 米/秒：寺院里缓步慢行
+const STRIDE = 1.15;    // 每米走几步，让脚步和移动速度对上
+const HALL_FLOOR = 1.0;
+const CUSHION_TOP = HALL_FLOOR + 0.2;
+export const LIBAI_MS = 13500; // 三拜
+
+function hitBox(x: number, z: number, c: { x0: number; x1: number; z0: number; z1: number }) {
+  return x > c.x0 - R && x < c.x1 + R && z > c.z0 - R && z < c.z1 + R;
+}
 
 function collide(x: number, z: number, extra: Collider[]): { x: number; z: number; hit?: Collider } {
   let hit: Collider | undefined;
   for (const c of [...COLLIDERS, ...extra]) {
-    if (x > c.x0 - R && x < c.x1 + R && z > c.z0 - R && z < c.z1 + R) {
+    if (hitBox(x, z, c)) {
       const dl = x - (c.x0 - R), dr = c.x1 + R - x, dt = z - (c.z0 - R), db = c.z1 + R - z;
       const m = Math.min(dl, dr, dt, db);
       if (m === dl) x = c.x0 - R; else if (m === dr) x = c.x1 + R; else if (m === dt) z = c.z0 - R; else z = c.z1 + R;
       hit = c;
     }
   }
-  // 不走出寺院太远
   const w = LAYOUT.wall;
   const inside = x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1;
   if (!inside) { x = Math.min(OUTER.x1, Math.max(OUTER.x0, x)); z = Math.min(OUTER.z1, Math.max(OUTER.z0, z)); }
@@ -45,16 +52,88 @@ function chantangBlocker(): Collider[] {
   return [];
 }
 
+/** 正对门槛走过去时，返回要跨的门槛 */
+function thresholdAhead(x: number, z: number, wx: number, wz: number): Threshold | null {
+  for (const th of THRESHOLDS) {
+    const lat0 = th.nx !== 0 ? th.z0 : th.x0, lat1 = th.nx !== 0 ? th.z1 : th.x1;
+    const lat = th.nx !== 0 ? z : x;
+    if (lat < lat0 + 0.15 || lat > lat1 - 0.15) continue;
+    const cx = (th.x0 + th.x1) / 2, cz = (th.z0 + th.z1) / 2;
+    const d = (x - cx) * th.nx + (z - cz) * th.nz;
+    const v = wx * th.nx + wz * th.nz;
+    if (Math.abs(d) < 0.8 && Math.sign(v) === -Math.sign(d) && Math.abs(v) > 0.35) return th;
+  }
+  return null;
+}
+
+function startStep(th: Threshold) {
+  const cx = (th.x0 + th.x1) / 2, cz = (th.z0 + th.z1) / 2;
+  const d = (local.x - cx) * th.nx + (local.z - cz) * th.nz;
+  const s = Math.sign(d) || 1;
+  const latX = th.nx !== 0 ? 0 : local.x - cx, latZ = th.nx !== 0 ? local.z - cz : 0;
+  local.step = {
+    fx: local.x, fz: local.z,
+    tx: cx + latX - th.nx * s * 0.7, tz: cz + latZ - th.nz * s * 0.7,
+    t0: performance.now(), dur: 1150,
+  };
+  local.ry = Math.atan2(-th.nx * s, -th.nz * s);
+}
+
+export function cushionOccupied(i: number) {
+  const c = HALL.cushions[i];
+  return [...others.values()].some((o) => Math.hypot(o.x - c.x, o.z - c.z) < 0.45);
+}
+
+/** 点击蒲团或按“坐上蒲团”：先走过去，到了再坐下 */
+export function requestCushion(i: number) {
+  const st = useStore.getState();
+  if (local.locked || local.cushion === i) return;
+  if (cushionOccupied(i)) { st.say('这个蒲团已有同修，请另选一个'); return; }
+  if (zoneAt(local.x, local.z) !== 'hall') { st.say('请先进入大雄宝殿'); return; }
+  const c = HALL.cushions[i];
+  standUp();
+  local.walkTo = { x: c.x, z: c.z + 0.55, cushion: i, since: performance.now() };
+}
+
+export function nearestFreeCushion(maxDist = 1.8) {
+  let best = -1, bd = maxDist;
+  HALL.cushions.forEach((c, i) => {
+    const d = Math.hypot(c.x - local.x, c.z - local.z);
+    if (d < bd && !cushionOccupied(i)) { bd = d; best = i; }
+  });
+  return best;
+}
+
+function sitOnCushion(i: number) {
+  const c = HALL.cushions[i];
+  local.x = c.x; local.z = c.z; local.ry = Math.PI; local.cushion = i; local.walkTo = null;
+  local.camYaw = 0;
+  useStore.getState().set({ cushion: i, panel: 'cushion' });
+}
+
+export function standUp() {
+  if (local.cushion < 0) return;
+  const c = HALL.cushions[local.cushion];
+  local.cushion = -1; local.libai = null;
+  local.x = c.x; local.z = c.z + 0.55;
+  const st = useStore.getState();
+  st.set({ cushion: -1, selfSit: null, chanting: false, minimal: false, panel: st.panel === 'cushion' || st.panel === 'chant' ? null : st.panel });
+}
+
+export function startLibai() {
+  if (local.cushion < 0) return;
+  local.libai = { t0: performance.now(), dur: LIBAI_MS };
+}
+
 export function Player() {
   const group = useRef<THREE.Group>(null);
   const walkPh = useRef(0);
+  const progress = useRef(0);
   const { camera, gl } = useThree();
   const avatar = useStore((s) => s.avatar);
-  const animRef = useRef(local.anim);
-  const [animState, setAnimState] = useState(local.anim);
+  const [animState, setAnimState] = useState<Anim>(local.anim);
   const lastMsgAt = useRef(0);
 
-  // 相机：拖动旋转，滚轮或双指缩放
   useEffect(() => {
     const el = gl.domElement;
     let drag: { id: number; x: number; y: number } | null = null;
@@ -99,69 +178,105 @@ export function Player() {
     const st = useStore.getState();
     const g = group.current!;
     const t = now();
+    const pnow = performance.now();
 
     if (local.teleport) {
+      standUp();
       local.x = local.teleport.x; local.z = local.teleport.z; local.ry = local.teleport.ry;
-      local.camYaw = local.ry + Math.PI; local.teleport = null;
+      local.camYaw = local.ry + Math.PI; local.teleport = null; local.step = null; local.walkTo = null;
       camPos.current.set(local.x, 6, local.z + 6);
     }
 
     const sess = mySession();
     const pose = sess ? sessionPose(sess.plan, sess.seat, sess.seats, t) : null;
-    let anim = local.anim;
+    let anim: Anim = local.anim;
+    let targetY: number | null = null;
+
+    let fx = input.fx, fz = input.fz;
+    const k = input.keys;
+    if (k.has('KeyW') || k.has('ArrowUp')) fz -= 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) fz += 1;
+    if (k.has('KeyA') || k.has('ArrowLeft')) fx -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) fx += 1;
+    let len = Math.hypot(fx, fz);
 
     if (pose) {
       local.locked = true;
       local.x = pose.x; local.z = pose.z; local.ry = pose.ry; local.y = pose.y; anim = pose.anim;
       if (anim === 'walk') walkPh.current = walkPhase(sess!.plan, t);
+    } else if (local.step) {
+      // 跨门槛：位置沿直线推进，腿由动画抬起；先迈左脚
+      local.locked = false;
+      const s = local.step;
+      const kp = Math.min(1, (pnow - s.t0) / s.dur);
+      const ease = kp < 0.5 ? 2 * kp * kp : 1 - Math.pow(-2 * kp + 2, 2) / 2;
+      local.x = s.fx + (s.tx - s.fx) * ease; local.z = s.fz + (s.tz - s.fz) * ease;
+      progress.current = kp; anim = 'step';
+      if (kp >= 1) { local.step = null; anim = 'idle'; }
+    } else if (local.cushion >= 0) {
+      const c = HALL.cushions[local.cushion];
+      local.x = c.x; local.z = c.z; local.ry = Math.PI;
+      if (local.libai) {
+        const kp = (pnow - local.libai.t0) / local.libai.dur;
+        progress.current = Math.min(0.999, kp); anim = 'libai';
+        targetY = HALL_FLOOR + 0.02;
+        if (kp >= 1) local.libai = null;
+      } else {
+        anim = 'sit'; targetY = CUSHION_TOP;
+        // 动摇杆或方向键即起身（静坐、诵经中不响应，要按“起身”）
+        if (len > 0.5 && !st.selfSit && !st.chanting) standUp();
+      }
     } else {
       if (local.locked) { local.locked = false; local.anim = 'idle'; local.y = floorY(local.x, local.z); }
-      let fx = input.fx, fz = input.fz;
-      const k = input.keys;
-      if (k.has('KeyW') || k.has('ArrowUp')) fz -= 1;
-      if (k.has('KeyS') || k.has('ArrowDown')) fz += 1;
-      if (k.has('KeyA') || k.has('ArrowLeft')) fx -= 1;
-      if (k.has('KeyD') || k.has('ArrowRight')) fx += 1;
-      const len = Math.hypot(fx, fz);
-      const busy = performance.now() < local.animUntil;
-      const sittingStill = local.anim === 'sit' && len < 0.1;
-      if (len > 0.1 && !st.chanting) {
-        if (len > 1) { fx /= len; fz /= len; }
-        // 相对相机方向移动
+      if (local.walkTo && len < 0.1) {
+        const dx = local.walkTo.x - local.x, dz = local.walkTo.z - local.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.15 || pnow - local.walkTo.since > 9000) sitOnCushion(local.walkTo.cushion);
+        else {
+          // 把世界方向换回相对相机的输入，和手动走路走同一条路径（含碰撞）
+          const yaw = local.camYaw, wx = dx / d, wz = dz / d;
+          fx = wx * Math.cos(yaw) - wz * Math.sin(yaw);
+          fz = wx * Math.sin(yaw) + wz * Math.cos(yaw);
+          len = Math.min(1, d * 2 + 0.3); fx *= len; fz *= len;
+        }
+      } else if (len > 0.1) local.walkTo = null;
+
+      const busy = pnow < local.animUntil;
+      if (len > 0.1) {
+        if (len > 1) { fx /= len; fz /= len; len = 1; }
         const yaw = local.camYaw;
         const wx = fx * Math.cos(yaw) + fz * Math.sin(yaw);
         const wz = -fx * Math.sin(yaw) + fz * Math.cos(yaw);
-        const sp = SPEED * Math.min(1, len);
-        const res = collide(local.x + wx * sp * dt, local.z + wz * sp * dt, chantangBlocker());
-        if (res.hit?.msg && performance.now() - lastMsgAt.current > 4000) { st.say(res.hit.msg); lastMsgAt.current = performance.now(); }
-        local.x = res.x; local.z = res.z;
-        const target = Math.atan2(wx, wz);
-        let d = target - local.ry; d = Math.atan2(Math.sin(d), Math.cos(d));
-        local.ry += d * Math.min(1, dt * 10);
-        anim = 'walk';
-        walkPh.current += dt * 9 * Math.min(1, len);
+        const th = thresholdAhead(local.x, local.z, wx, wz);
+        if (th) { startStep(th); anim = 'step'; progress.current = 0; }
+        else {
+          const sp = SPEED * Math.min(1, len);
+          const res = collide(local.x + wx * sp * dt, local.z + wz * sp * dt, [...THRESHOLDS, ...chantangBlocker()]);
+          if (res.hit?.msg && pnow - lastMsgAt.current > 4000) { st.say(res.hit.msg); lastMsgAt.current = pnow; }
+          const moved = Math.hypot(res.x - local.x, res.z - local.z);
+          local.x = res.x; local.z = res.z;
+          const target = Math.atan2(wx, wz);
+          let d = target - local.ry; d = Math.atan2(Math.sin(d), Math.cos(d));
+          local.ry += d * Math.min(1, dt * 10);
+          walkPh.current += moved * Math.PI * STRIDE;
+          anim = moved > 0.002 ? 'walk' : 'idle';
+        }
       } else if (busy) {
         anim = local.anim;
-      } else if (sittingStill || st.chanting) {
-        anim = 'sit';
       } else {
         anim = 'idle';
-        // 不站在门槛上：停在门槛处时轻轻推过去
-        for (const th of THRESHOLDS) {
-          if (inBox(th, local.x, local.z)) {
-            const cx = (th.x0 + th.x1) / 2, cz = (th.z0 + th.z1) / 2;
-            const side = th.nx !== 0 ? Math.sign(local.x - cx) || 1 : Math.sign(local.z - cz) || 1;
-            if (th.nx !== 0) local.x += side * dt * 2.5; else local.z += side * dt * 2.5;
-          }
-        }
       }
-      // 地面高度：台基；跨门槛时稍微抬脚
-      let y = floorY(local.x, local.z);
-      for (const th of THRESHOLDS) if (inBox(th, local.x, local.z)) y += 0.12;
+    }
+
+    if (!pose) {
+      let y = targetY ?? floorY(local.x, local.z);
+      if (local.step) y += Math.sin(progress.current * Math.PI) * 0.08;
       local.y = THREE.MathUtils.lerp(local.y, y, Math.min(1, dt * 12));
     }
+
     local.anim = anim;
-    if (animRef.current !== anim) { animRef.current = anim; setAnimState(anim); }
+    local.progress = progress.current;
+    if (animState !== anim) setAnimState(anim);
 
     g.position.set(local.x, local.y, local.z);
     g.rotation.y = local.ry;
@@ -169,20 +284,20 @@ export function Player() {
     const zone = zoneAt(local.x, local.z);
     if (zone !== st.zone) st.set({ zone });
 
-    // 第三人称相机；室内拉近，避免穿墙
     const indoor = BUILDINGS.some((b) => b.interior && Math.abs(local.x - b.cx) < b.w / 2 && Math.abs(local.z - b.cz) < b.d / 2);
-    const sitting = anim === 'sit';
+    const low = anim === 'sit' || anim === 'libai';
     const dist = Math.min(local.camDist, zone === 'hall' ? 5.5 : indoor ? 4.5 : 14);
-    // 大殿里相机放低，能仰望佛像；禅堂里稍高，能看到整堂
-    const pitch = zone === 'hall' ? Math.min(local.camPitch, 0.18) : indoor ? Math.min(local.camPitch, 0.55) : local.camPitch;
+    const pitch = zone === 'hall' ? Math.min(local.camPitch, 0.22) : indoor ? Math.min(local.camPitch, 0.55) : local.camPitch;
     const yaw = local.camYaw;
-    const target = new THREE.Vector3(local.x, local.y + (sitting ? 0.9 : 1.5) + (zone === 'hall' ? 0.6 : 0), local.z);
+    const target = new THREE.Vector3(local.x, local.y + (low ? 0.8 : 1.3) + (zone === 'hall' ? 0.6 : 0), local.z);
     const desired = new THREE.Vector3(
       target.x + Math.sin(yaw) * Math.cos(pitch) * dist,
       target.y + Math.sin(pitch) * dist,
       target.z + Math.cos(yaw) * Math.cos(pitch) * dist,
     );
-    fitCamera(target, desired, zone);
+    fitCamera(target, desired);
+    const ov = (window as any).__camOverride as undefined | { p: [number, number, number]; l: [number, number, number] };
+    if (ov) { camera.position.set(...ov.p); camera.lookAt(...ov.l); sendMove(); return; }
     camPos.current.lerp(desired, Math.min(1, dt * 6));
     camLook.current.lerp(target, Math.min(1, dt * 10));
     camera.position.copy(camPos.current);
@@ -193,15 +308,14 @@ export function Player() {
 
   return (
     <group ref={group}>
-      <Avatar avatar={avatar} anim={animState} walkPhaseRef={walkPh} />
+      <Avatar config={avatar} anim={animState} walkPhaseRef={walkPh} progressRef={progress} />
     </group>
   );
 }
 
-
 /** 合掌、问讯 */
 export function gesture(kind: 'heshi' | 'wenxun') {
-  if (local.locked) return;
+  if (local.locked || local.step || local.cushion >= 0) return;
   local.anim = kind;
   local.animUntil = performance.now() + (kind === 'wenxun' ? 2400 : 3000);
 }
@@ -214,8 +328,7 @@ export function teleportTo(x: number, z: number, ry: number) {
 export function inChantangDoorway(x: number, z: number) { return inBox(CHANTANG.door, x, z); }
 
 /** 相机避让：室内不出墙，室外不穿进殿堂 */
-function fitCamera(target: THREE.Vector3, desired: THREE.Vector3, zone: string) {
-  void zone;
+function fitCamera(target: THREE.Vector3, desired: THREE.Vector3) {
   const inside = BUILDINGS.find((b) => b.interior && Math.abs(target.x - b.cx) < b.w / 2 && Math.abs(target.z - b.cz) < b.d / 2);
   if (inside) {
     const m = 0.5;

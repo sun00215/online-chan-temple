@@ -3,12 +3,17 @@ import { Schema, MapSchema, type } from '@colyseus/schema';
 import { makePlan, phaseAt, sessionEnd, canJoin, SessionPlan } from '../../shared/session';
 import { zoneAt, CHAT_ZONES, CHANTANG_SEATS, LAYOUT } from '../../shared/layout';
 
-const AVATARS = ['haiqing-black', 'haiqing-brown', 'jushi-grey', 'jushi-white'];
-const ANIMS = ['idle', 'walk', 'heshi', 'wenxun', 'sit'];
+const ANIMS = ['idle', 'walk', 'heshi', 'wenxun', 'sit', 'step', 'libai'];
+
+/** 形象是一段 JSON（体型、发型、服装、配饰），只做长度和格式检查 */
+function cleanAvatar(s: unknown) {
+  const v = String(s ?? '').slice(0, 300);
+  try { const o = JSON.parse(v); return typeof o === 'object' && o ? JSON.stringify(o).slice(0, 300) : '{}'; } catch { return '{}'; }
+}
 
 export class Player extends Schema {
   @type('string') name = '';
-  @type('string') avatar = AVATARS[0];
+  @type('string') avatar = '{}';
   @type('number') x = 0;
   @type('number') z = 0;
   @type('number') ry = 0;
@@ -94,7 +99,7 @@ export class TempleRoom extends Room<TempleState> {
   onJoin(client: Client, opts: { name?: string; avatar?: string }) {
     const p = new Player();
     p.name = String(opts?.name ?? '').trim().slice(0, 12) || '居士';
-    p.avatar = AVATARS.includes(opts?.avatar ?? '') ? opts.avatar! : AVATARS[0];
+    p.avatar = cleanAvatar(opts?.avatar);
     p.x = LAYOUT.spawn.x + (Math.random() - 0.5) * 4;
     p.z = LAYOUT.spawn.z + Math.random() * 2;
     p.ry = Math.PI;

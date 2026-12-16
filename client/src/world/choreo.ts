@@ -1,7 +1,7 @@
 // 一支香里，每个参与者的位置由“开始时间 + 座位号”算出来，所有客户端结果一致。
 import { phaseAt, type SessionPlan } from '../../../shared/session';
 import { CHANTANG } from './plan';
-import type { Anim } from '../store';
+import type { Anim } from './Avatar';
 
 export interface Pose { x: number; z: number; ry: number; anim: Anim; y: number }
 
