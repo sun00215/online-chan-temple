@@ -3,6 +3,7 @@ import { useStore, now, mySession, isPhone } from '../store';
 import { phaseAt, PHASE_LABEL } from '../../../shared/session';
 import { play, playBanSequence } from '../audio';
 import { KAIJING_TIPS } from '../texts';
+import { currentService } from '../world/service';
 
 /**
  * 一支香的“维那”：盯着时间线，在阶段切换时敲法器、给提示。
@@ -39,6 +40,20 @@ export function Director() {
           st.say('一支香圆满');
           if (plan.mode === 'solo') st.set({ soloPlan: null });
         }
+      }
+      // 早晚课：开始前五分钟提醒；开始时钟鼓（早课先钟后鼓，晚课先鼓后钟）
+      const sv = currentService(t);
+      const pre = 'svc-pre-' + sv.startAt, go = 'svc-go-' + sv.startAt;
+      if (!sv.live && sv.startAt - t < 5 * 60_000 && !last.current[pre]) {
+        last.current[pre] = '1';
+        st.say(`${sv.name}五分钟后开始，大家一起诵《心经》。可前往大雄宝殿，也可在原地一起听`);
+      }
+      if (sv.live && t < sv.chantAt && !last.current[go]) {
+        last.current[go] = '1';
+        const bells = () => { play('bell', 0); play('bell', 6); play('bell', 12); };
+        if (sv.id === 'zaoke') { bells(); [16, 17.2, 18.4].forEach((w) => play('drum', w)); }
+        else { [0, 1.2, 2.4].forEach((w) => play('drum', w)); play('bell', 5); play('bell', 11); play('bell', 17); }
+        st.say(`${sv.name}开始，点左上角“一起听”随众诵经`);
       }
       // 大殿个人静坐：时间到了敲引磬
       if (st.selfSit && t >= st.selfSit.endAt && !last.current['self-' + st.selfSit.startAt]) {

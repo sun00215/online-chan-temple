@@ -7,13 +7,15 @@ import * as THREE from 'three';
 import { toon, PAL } from './materials';
 
 const SKIN = () => toon(PAL.gold, { emissive: '#3a2400' });
-const ROBE = () => toon('#d98a2b', { emissive: '#2a1200' });
-const ROBE_EDGE = () => toon('#b8432f');
+// 彩绘袈裟：朱红袈裟、金边，内着青绿僧祇支（汉传金身佛像常见的设色）
+const ROBE = () => toon('#b23c2c', { emissive: '#1a0400' });
+const ROBE_EDGE = () => toon(PAL.gold, { emissive: '#3a2400' });
+const INNER = () => toon('#2f7d74');
 const HAIR = () => toon('#34508a');
 const LINE = () => toon('#5a3a12');
 
 /** 在两点之间放一根胶囊（手臂、腿用） */
-function Limb({ a, b, r, material }: { a: [number, number, number]; b: [number, number, number]; r: number; material: THREE.Material }) {
+export function Limb({ a, b, r, material }: { a: [number, number, number]; b: [number, number, number]; r: number; material: THREE.Material }) {
   const { pos, quat, len } = useMemo(() => {
     const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
     const dir = vb.clone().sub(va);
@@ -22,6 +24,11 @@ function Limb({ a, b, r, material }: { a: [number, number, number]; b: [number, 
     return { pos: va.clone().add(vb).multiplyScalar(0.5), quat, len };
   }, [a, b]);
   return <mesh position={pos} quaternion={quat} material={material} castShadow><capsuleGeometry args={[r, Math.max(0.01, len - r), 6, 12]} /></mesh>;
+}
+
+function Tube({ pts, r, material }: { pts: [number, number, number][]; r: number; material: THREE.Material }) {
+  const geo = useMemo(() => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), 32, r, 6, false), [pts, r]);
+  return <mesh geometry={geo} material={material} />;
 }
 
 function fibonacciCap(n: number, maxPolar: number) {
@@ -84,8 +91,13 @@ function mandorlaShape(w: number, h: number) {
 
 export function Buddha({ position = [0, 0, 0] as [number, number, number], scale = 1 }) {
   const skin = SKIN(), robe = ROBE(), edge = ROBE_EDGE(), line = LINE();
-  const torso = useMemo(() => new THREE.LatheGeometry(
-    [[0, 0], [0.46, 0], [0.44, 0.2], [0.5, 0.52], [0.58, 0.78], [0.55, 0.92], [0.36, 1.0], [0.14, 1.04], [0, 1.05]].map(([x, y]) => new THREE.Vector2(x, y)), 32), []);
+  const robeDS = useMemo(() => toon('#b23c2c', { emissive: '#1a0400', side: THREE.DoubleSide }), []);
+  // 身躯轮廓用样条插值，避免一节一节的台阶感
+  const prof = useMemo(() => new THREE.SplineCurve([[0, 0], [0.46, 0.01], [0.45, 0.22], [0.5, 0.5], [0.57, 0.76], [0.55, 0.9], [0.4, 0.99], [0.16, 1.04], [0, 1.05]].map(([x, y]) => new THREE.Vector2(x, y))).getPoints(40), []);
+  const torso = useMemo(() => new THREE.LatheGeometry(prof, 40), [prof]);
+  const innerBand = useMemo(() => new THREE.LatheGeometry(prof.filter((p) => p.y < 0.66).map((p) => new THREE.Vector2(p.x * 1.025, p.y)), 40), [prof]);
+  // 袈裟壳：盖住左侧与后背，只留右前方（右肩、右胸）
+  const kasaya = useMemo(() => new THREE.LatheGeometry(prof.filter((p) => p.y > 0.02).map((p) => new THREE.Vector2(p.x * 1.05 + 0.005, p.y)), 40, 0.15, Math.PI * 1.5 - 0.35), [prof]);
   const mandorla = useMemo(() => new THREE.ExtrudeGeometry(mandorlaShape(3.2, 4.4), { depth: 0.06, bevelEnabled: false, curveSegments: 24 }), []);
   const mandorlaIn = useMemo(() => new THREE.ExtrudeGeometry(mandorlaShape(2.6, 3.7), { depth: 0.06, bevelEnabled: false, curveSegments: 24 }), []);
   const eyeArc = useMemo(() => new THREE.TorusGeometry(0.055, 0.012, 6, 12, Math.PI), []);
@@ -123,12 +135,23 @@ export function Buddha({ position = [0, 0, 0] as [number, number, number], scale
       {/* 右脚掌朝上，露于左膝上 */}
       <mesh position={[0.46, 0.46, 0.6]} rotation={[0.3, -0.5, 0]} scale={[0.6, 0.25, 1]} material={skin}><sphereGeometry args={[0.16, 12, 8]} /></mesh>
 
-      {/* 身躯 + 袈裟（偏袒右肩：左肩覆衣，右肩袒露） */}
+      {/* 身躯 + 袈裟（偏袒右肩：左肩与后背覆衣，右肩、右胸袒露，内着僧祇支） */}
       <mesh geometry={torso} position-y={0.3} material={skin} castShadow />
-      <mesh position-y={0.3} scale={[1.04, 0.62, 1.04]} material={robe}><primitive object={torso} attach="geometry" /></mesh>
-      <mesh position={[0, 0.95, 0]} rotation={[0, 0, 0.55]} scale={[1, 1, 0.82]} material={robe}><torusGeometry args={[0.5, 0.17, 10, 32]} /></mesh>
-      <mesh position={[0, 0.95, 0]} rotation={[0, 0, 0.55]} scale={[1.02, 1.02, 0.84]} material={edge}><torusGeometry args={[0.5, 0.05, 6, 32, Math.PI * 0.9]} /></mesh>
-      <mesh position={[0.42, sh - 0.02, 0]} material={robe}><sphereGeometry args={[0.2, 16, 12]} /></mesh>
+      <mesh geometry={innerBand} position-y={0.3} rotation-z={-0.12} material={INNER()} />
+      <mesh position={[0.02, 0.92, 0.05]} rotation={[Math.PI / 2 - 0.05, 0.12, 0]} scale={[1, 0.85, 1]} material={edge}><torusGeometry args={[0.49, 0.025, 6, 32]} /></mesh>
+      <mesh geometry={kasaya} position-y={0.3} material={robeDS} castShadow />
+      <Tube pts={[[0.08, 1.42, 0.22], [0.1, 1.2, 0.5], [0.1, 0.95, 0.55], [0.06, 0.7, 0.5], [0.02, 0.5, 0.46]]} r={0.03} material={edge} />
+      {/* 袈裟从左肩斜下，绕过右腋下 */}
+      <mesh position={[0, 0.82, 0.02]} rotation={[0, 0, 0.55]} scale={[1, 1, 0.86]} material={robe}><torusGeometry args={[0.5, 0.15, 10, 32, Math.PI * 1.25]} /></mesh>
+      <mesh position={[0, 0.82, 0.02]} rotation={[0, 0, 0.55]} scale={[1.03, 1.03, 0.89]} material={edge}><torusGeometry args={[0.5, 0.035, 6, 32, Math.PI * 1.25]} /></mesh>
+      <mesh position={[0.42, sh - 0.02, 0]} material={robe}><sphereGeometry args={[0.21, 16, 12]} /></mesh>
+      {/* 衣纹：胸前与膝上的 U 形褶 */}
+      {[0.2, 0.32, 0.44].map((r, i) => (
+        <mesh key={'lf' + i} position={[0.05, 0.44 - i * 0.02, 0.32]} rotation={[-Math.PI / 2 + 0.25, 0, 0]} material={toon('#7a2418')}><torusGeometry args={[r, 0.016, 4, 20, Math.PI]} /></mesh>
+      ))}
+      {[0.12, 0.2].map((r, i) => (
+        <mesh key={'cf' + i} position={[0.3, 1.15 - i * 0.12, 0.38 - i * 0.03]} rotation={[0, 0.5, Math.PI + 0.3]} material={toon('#7a2418')}><torusGeometry args={[r, 0.013, 4, 16, Math.PI * 0.8]} /></mesh>
+      ))}
 
       {/* 左手：定印，掌心向上平放腹前；左臂被袈裟覆盖 */}
       <Limb a={[0.5, sh - 0.05, 0]} b={[0.56, 0.82, 0.12]} r={0.14} material={robe} />
@@ -191,41 +214,83 @@ export function SumeruPedestal({ position, w = 4.4, d = 3.4, h = 1.3 }: { positi
   );
 }
 
-/** 侍立弟子像：迦叶（年长）、阿难（年轻），合掌而立，比例按成人造像，不用卡通大头 */
+/**
+ * 侍立弟子像：迦叶（年长、苦行相，合十）与阿难（年少、清秀，拱手），成人比例。
+ * 长及脚面的内衣 + 斜披左肩的田相袈裟（金边）+ 宽大垂袖，立于仰莲台上，身后头光。
+ */
 export function StandingMonk({ position, elder = false, rotationY = 0 }: { position: [number, number, number]; elder?: boolean; rotationY?: number }) {
-  const skin = toon(elder ? '#e7c08e' : '#f1d2a8');
+  const skin = toon(elder ? '#e2b88a' : '#f1d2a8');
   const robe = toon(elder ? '#a8452e' : '#c8772e');
-  const under = toon('#e8d9b4');
+  const robeDS = toon(elder ? '#a8452e' : '#c8772e', { side: THREE.DoubleSide });
+  const under = toon(elder ? '#e3b866' : '#e8d9b4');
   const edge = toon(PAL.gold, { emissive: '#3a2400' });
-  const line = toon('#5a3a12');
-  const body = useMemo(() => new THREE.LatheGeometry([[0, 0], [0.36, 0], [0.34, 0.5], [0.3, 1.0], [0.33, 1.35], [0.36, 1.55], [0.2, 1.68], [0, 1.7]].map(([x, y]) => new THREE.Vector2(x, y)), 24), []);
+  const line = toon(elder ? '#6e2a1a' : '#8a4a1e');
+  const ink = toon('#3a2618');
+  const body = useMemo(() => new THREE.LatheGeometry([[0, 0.04], [0.37, 0.04], [0.35, 0.3], [0.29, 0.75], [0.26, 1.02], [0.3, 1.3], [0.33, 1.48], [0.3, 1.58], [0.16, 1.66], [0, 1.68]].map(([x, y]) => new THREE.Vector2(x, y)), 28), []);
+  const kasaya = useMemo(() => new THREE.LatheGeometry([[0.32, 0.42], [0.3, 0.75], [0.28, 1.02], [0.32, 1.3], [0.35, 1.48], [0.3, 1.6]].map(([x, y]) => new THREE.Vector2(x * 1.07, y)), 28, -Math.PI / 2 + 0.45, Math.PI * 2 - 0.9), []);
+  // 手位：迦叶合十于胸前，阿难拱手（两手相叠横于胸前）
+  const hand: [number, number, number][] = elder ? [[-0.03, 1.32, 0.3], [0.03, 1.32, 0.3]] : [[-0.06, 1.16, 0.3], [0.06, 1.18, 0.3]];
+  const elbow: [number, number, number][] = [[-0.3, 1.12, 0.1], [0.3, 1.12, 0.1]];
   return (
     <group position={position} rotation-y={rotationY}>
-      <mesh geometry={body} material={under} castShadow />
-      {/* 袈裟：斜披左肩，下摆及膝 */}
-      <mesh position-y={0.55} material={robe}><cylinderGeometry args={[0.33, 0.39, 0.75, 24, 1, true]} /></mesh>
-      <mesh position-y={0.92} material={edge}><torusGeometry args={[0.33, 0.02, 6, 24]} /></mesh>
-      <mesh position={[0, 1.35, 0]} rotation={[0, 0, 0.55]} scale={[1, 1, 0.85]} material={robe}><torusGeometry args={[0.3, 0.11, 8, 28]} /></mesh>
-      <mesh position={[0.24, 1.55, 0]} material={robe}><sphereGeometry args={[0.12, 12, 10]} /></mesh>
-      {/* 合掌于胸前 */}
-      {[-1, 1].map((s) => (
-        <Limb key={s} a={[s * 0.3, 1.55, 0]} b={[s * 0.24, 1.15, 0.12]} r={0.075} material={s > 0 ? robe : under} />
-      ))}
-      {[-1, 1].map((s) => (
-        <Limb key={'f' + s} a={[s * 0.24, 1.15, 0.12]} b={[s * 0.03, 1.35, 0.3]} r={0.065} material={s > 0 ? robe : under} />
-      ))}
-      <mesh position={[0, 1.42, 0.31]} scale={[0.5, 1.2, 0.5]} material={skin}><sphereGeometry args={[0.07, 10, 8]} /></mesh>
-      {/* 头：剃发，垂目 */}
-      <mesh position-y={1.76} material={skin}><cylinderGeometry args={[0.07, 0.08, 0.12, 12]} /></mesh>
-      <group position-y={1.95}>
-        <mesh scale={[0.95, 1.1, 1]} material={skin} castShadow><sphereGeometry args={[0.16, 24, 18]} /></mesh>
-        {[-1, 1].map((s) => <mesh key={s} position={[s * 0.06, 0.0, 0.15]} rotation-z={Math.PI} material={line}><torusGeometry args={[0.025, 0.006, 4, 10, Math.PI]} /></mesh>)}
-        {[-1, 1].map((s) => <mesh key={'b' + s} position={[s * 0.06, 0.045, 0.148]} material={line}><boxGeometry args={[0.04, 0.007, 0.005]} /></mesh>)}
-        <mesh position={[0, -0.07, 0.15]} rotation-z={Math.PI} material={line}><torusGeometry args={[0.018, 0.005, 4, 10, Math.PI]} /></mesh>
-        {elder && [0, 1].map((i) => <mesh key={'w' + i} position={[0, 0.085 + i * 0.03, 0.135]} material={line}><boxGeometry args={[0.07, 0.004, 0.004]} /></mesh>)}
-        {[-1, 1].map((s) => <mesh key={'e' + s} position={[s * 0.155, -0.01, 0]} scale={[0.4, 1, 0.6]} material={skin}><sphereGeometry args={[0.045, 8, 6]} /></mesh>)}
+      {/* 莲台 */}
+      <mesh position-y={0.04} material={edge}><cylinderGeometry args={[0.5, 0.56, 0.08, 24]} /></mesh>
+      {Array.from({ length: 12 }).map((_, i) => { const a = (i / 12) * Math.PI * 2; return <mesh key={i} position={[Math.sin(a) * 0.5, 0.06, Math.cos(a) * 0.5]} rotation-y={a} material={edge}><sphereGeometry args={[0.1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh>; })}
+      {/* 鞋尖 */}
+      {[-1, 1].map((s) => <mesh key={s} position={[s * 0.12, 0.12, 0.3]} scale={[0.8, 0.5, 1.3]} material={toon('#3a2a20')}><sphereGeometry args={[0.07, 10, 8]} /></mesh>)}
+      <group position-y={0.08}>
+        {/* 内衣：长及脚面，下摆外撇 */}
+        <mesh geometry={body} material={under} castShadow />
+        <mesh position-y={0.06} rotation-x={Math.PI / 2} material={edge}><torusGeometry args={[0.37, 0.018, 6, 28]} /></mesh>
+        {/* 袈裟：裹住身体，前襟从左肩斜下，下摆到小腿 */}
+        <mesh geometry={kasaya} material={robeDS} castShadow />
+        <mesh position={[0, 0.42, 0]} rotation-x={Math.PI / 2} material={edge}><torusGeometry args={[0.345, 0.02, 6, 28]} /></mesh>
+        <mesh position={[0, 1.18, 0.02]} rotation={[0, 0, 0.62]} scale={[1, 1, 0.82]} material={robe}><torusGeometry args={[0.3, 0.08, 8, 28, Math.PI * 1.15]} /></mesh>
+        <mesh position={[0, 1.18, 0.02]} rotation={[0, 0, 0.62]} scale={[1.04, 1.04, 0.86]} material={edge}><torusGeometry args={[0.3, 0.02, 6, 28, Math.PI * 1.15]} /></mesh>
+        {/* 田相：袈裟正面的条与格 */}
+        {[-0.18, -0.06, 0.06, 0.18].map((x) => <mesh key={x} position={[x, 0.75, 0.31 - Math.abs(x) * 0.15]} material={line}><boxGeometry args={[0.012, 0.6, 0.008]} /></mesh>)}
+        {[0.6, 0.9].map((y) => <mesh key={y} position={[0, y, 0.305]} material={line}><boxGeometry args={[0.44, 0.012, 0.008]} /></mesh>)}
+        {/* 左肩覆衣，右肩露出内衣；钩环 */}
+        <mesh position={[0.22, 1.5, 0]} scale={[1, 0.7, 1]} material={robe}><sphereGeometry args={[0.14, 14, 10]} /></mesh>
+        <mesh position={[0.2, 1.36, 0.26]} material={edge}><torusGeometry args={[0.03, 0.009, 6, 10]} /></mesh>
+        {/* 手臂与宽袖 */}
+        {[-1, 1].map((s, i) => (
+          <group key={s}>
+            <Limb a={[s * 0.3, 1.5, 0]} b={elbow[i]} r={0.075} material={s > 0 ? robe : under} />
+            <Limb a={elbow[i]} b={hand[i]} r={0.07} material={s > 0 ? robe : under} />
+            {/* 垂袖：挂在小臂下 */}
+            <mesh position={[(elbow[i][0] + hand[i][0]) / 2 + s * 0.04, (elbow[i][1] + hand[i][1]) / 2 - 0.2, 0.2]} rotation-z={s * 0.08} scale={[0.75, 1.6, 0.85]} material={s > 0 ? robe : under}>
+              <sphereGeometry args={[0.13, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
+            </mesh>
+          </group>
+        ))}
+        {elder ? (
+          <mesh position={[0, 1.39, 0.31]} scale={[0.55, 1.35, 0.55]} material={skin}><sphereGeometry args={[0.065, 10, 8]} /></mesh>
+        ) : (
+          <mesh position={[0, 1.18, 0.33]} scale={[1.4, 0.65, 0.6]} material={skin}><sphereGeometry args={[0.07, 10, 8]} /></mesh>
+        )}
+        {/* 颈、头 */}
+        <mesh position-y={1.72} material={skin}><cylinderGeometry args={[0.065, 0.075, 0.12, 12]} /></mesh>
+        {elder && [-1, 1].map((s) => <mesh key={s} position={[s * 0.03, 1.72, 0.06]} material={toon('#c89a6a')}><boxGeometry args={[0.008, 0.1, 0.008]} /></mesh>)}
+        <group position-y={1.9}>
+          <mesh scale={elder ? [0.9, 1.12, 0.95] : [0.95, 1.05, 0.98]} material={skin} castShadow><sphereGeometry args={[0.15, 24, 18]} /></mesh>
+          {[-1, 1].map((s) => (
+            <group key={s}>
+              <mesh position={[s * 0.055, 0.005, 0.138]} rotation-z={Math.PI} material={ink}><torusGeometry args={[0.022, 0.005, 4, 10, Math.PI]} /></mesh>
+              <mesh position={[s * 0.058, 0.045, 0.134]} rotation-z={elder ? -s * 0.25 : -s * 0.08} material={ink}><boxGeometry args={[0.045, elder ? 0.01 : 0.006, 0.005]} /></mesh>
+              <mesh position={[s * 0.15, -0.02, 0]} scale={[0.35, 1, 0.55]} material={skin}><capsuleGeometry args={[0.035, elder ? 0.12 : 0.1, 4, 8]} /></mesh>
+              {elder && <mesh position={[s * 0.075, -0.05, 0.12]} rotation-z={s * 0.5} material={toon('#c89a6a')}><boxGeometry args={[0.004, 0.06, 0.004]} /></mesh>}
+              {!elder && <mesh position={[s * 0.08, -0.04, 0.12]} material={toon('#f2b8a0')}><sphereGeometry args={[0.022, 8, 6]} /></mesh>}
+            </group>
+          ))}
+          <mesh position={[0, -0.02, 0.148]} scale={[0.7, elder ? 1.4 : 1.1, 0.9]} material={skin}><sphereGeometry args={[0.02, 8, 6]} /></mesh>
+          <mesh position={[0, -0.075, 0.138]} rotation-z={Math.PI} material={toon('#9a5a3a')}><torusGeometry args={[elder ? 0.02 : 0.018, 0.005, 4, 10, Math.PI]} /></mesh>
+          {elder && [0, 1, 2].map((i) => <mesh key={i} position={[0, 0.075 + i * 0.022, 0.13 - i * 0.008]} material={toon('#c89a6a')}><boxGeometry args={[0.07 - i * 0.01, 0.004, 0.004]} /></mesh>)}
+        </group>
+        {/* 头光 */}
+        <mesh position={[0, 1.9, -0.13]} material={toon(PAL.teal, { side: THREE.DoubleSide })}><circleGeometry args={[0.25, 32]} /></mesh>
+        <mesh position={[0, 1.9, -0.12]} material={toon(PAL.gold, { emissive: '#3a2400', side: THREE.DoubleSide })}><ringGeometry args={[0.22, 0.27, 32]} /></mesh>
       </group>
-      <mesh position={[0, 1.95, -0.08]} material={toon(PAL.gold, { emissive: '#3a2400', side: THREE.DoubleSide })}><ringGeometry args={[0.22, 0.27, 32]} /></mesh>
     </group>
   );
 }

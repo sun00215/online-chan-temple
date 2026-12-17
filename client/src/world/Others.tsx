@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -37,7 +37,7 @@ function Other({ p }: { p: PlayerView }) {
       const ox = cur.x, oz = cur.z;
       cur.x += (p.x - cur.x) * k; cur.z += (p.z - cur.z) * k;
       let d = p.ry - cur.ry; d = Math.atan2(Math.sin(d), Math.cos(d)); cur.ry += d * k;
-      const baseY = a === 'sit' ? floorY(cur.x, cur.z) + 0.2 : floorY(cur.x, cur.z);
+      const baseY = a === 'sit' || a === 'libai' ? floorY(cur.x, cur.z) + (a === 'sit' ? 0.16 : 0.15) : floorY(cur.x, cur.z);
       cur.y += (baseY - cur.y) * k;
       if (a === 'walk') walkPh.current += Math.hypot(cur.x - ox, cur.z - oz) * Math.PI * 1.15;
     }
@@ -54,7 +54,7 @@ function Other({ p }: { p: PlayerView }) {
 
   return (
     <group ref={g}>
-      <Avatar config={p.avatar} anim={anim} walkPhaseRef={walkPh} progressRef={progress} />
+      <Suspense fallback={null}><Avatar config={p.avatar} anim={anim} walkPhaseRef={walkPh} progressRef={progress} /></Suspense>
       {!label.quiet && (
         <Html position={[0, 1.95, 0]} center distanceFactor={10} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
           <div className="nametag">

@@ -6,5 +6,6 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 export default defineConfig({
   plugins: [react(), ...(process.env.SINGLE ? [viteSingleFile()] : [])],
   server: { host: true, port: 5173 },
-  build: { chunkSizeWarningLimit: 2000 },
+  // 单文件版把模型和录音也内联进 html（几 MB），正式版照常输出成单独文件
+  build: { chunkSizeWarningLimit: 2000, assetsInlineLimit: process.env.SINGLE ? 100_000_000 : 4096 },
 });

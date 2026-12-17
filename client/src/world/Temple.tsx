@@ -1,12 +1,18 @@
 import { useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { BUILDINGS, wallPieces, doorBox, HALL, CHANTANG, COURTYARD, type BuildingSpec, type Door } from './plan';
+import { Altar } from './Altar';
+import { BUILDINGS, wallPieces, doorBox, stepBoxes, HALL, CHANTANG, COURTYARD, DECOR, type BuildingSpec, type Door, type TreeKind, TIANWANG_KINGS, TOWERS, TOWER_H, MAIN_CUSHION, type Tower } from './plan';
+import { Autumn, Mural } from './Autumn';
 import { LAYOUT } from '../../../shared/layout';
 import { hipRoof, tileTexture, latticeTexture, stoneTexture, seatedFigureGeometry } from './geom';
 import { toon, PAL, M, GRAD } from './materials';
 import { Buddha, SumeruPedestal, StandingMonk } from './Buddha';
-import { requestCushion } from './Player';
+import { ArhatRow, ARHATS } from './Arhats';
+import { TianwangStatues, HeavenlyKing, ShengSeng, Niche } from './Statues';
+import { requestCushion, markPick } from './Player';
+import { useStore } from '../store';
+import { strike } from './towers';
 
 export function Temple({ lowDetail }: { lowDetail: boolean }) {
   return (
@@ -19,10 +25,11 @@ export function Temple({ lowDetail }: { lowDetail: boolean }) {
       <ChantangInterior />
       <TianwangInterior />
       <Courtyard lowDetail={lowDetail} />
-      <BellDrumTower x={COURTYARD.bell.x} z={COURTYARD.bell.z} kind="bell" />
-      <BellDrumTower x={COURTYARD.drum.x} z={COURTYARD.drum.z} kind="drum" />
+      {TOWERS.map((t) => <BellDrumTower key={t.kind} t={t} />)}
       <Hills lowDetail={lowDetail} />
-      {!lowDetail && <Clouds />}
+      <Clouds />
+      <Stars />
+      <Moon />
     </group>
   );
 }
@@ -33,7 +40,7 @@ function Sky() {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color('#8fc3cf') }, bottom: { value: new THREE.Color('#f3e7cf') } },
     vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vp; void main(){ float h = clamp(vp.y*1.6+0.08,0.0,1.0); gl_FragColor = vec4(mix(bottom, top, h),1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vp; void main(){ float h = clamp(vp.y*1.3+0.04,0.0,1.0); h = pow(h, 0.6); gl_FragColor = vec4(mix(bottom, top, h),1.0); }',
   }), []);
   const ref = useRef<THREE.Mesh>(null);
   useFrame(({ scene, camera }) => {
@@ -56,7 +63,7 @@ function Ground() {
         <planeGeometry args={[w.x1 - w.x0, w.z1 - w.z0]} />
       </mesh>
       {/* 中轴甬道、通往禅堂的小径、山门外的山道 */}
-      {[[0, 0.01, 6, 4.2, 80], [11, 0.012, -6, 22, 2.6], [0, 0.01, 56, 5, 16]].map(([x, y, z, a, b], i) => (
+      {[[0, 0.01, 6, 4.2, 80], [-9.5, 0.012, -6, 17, 2.6], [0, 0.01, 56, 5, 16]].map(([x, y, z, a, b], i) => (
         <mesh key={i} rotation-x={-Math.PI / 2} position={[x, y, z]} receiveShadow material={toon(i === 2 ? '#cbbb98' : '#e3d8c0')}>
           <planeGeometry args={[a, b]} />
         </mesh>
@@ -153,11 +160,11 @@ function Building({ b }: { b: BuildingSpec }) {
       <mesh position={[b.cx, b.platformH / 2, b.cz]} receiveShadow castShadow material={M.stone()}>
         <boxGeometry args={[b.w + 2.4, b.platformH, b.d + 2.4]} />
       </mesh>
-      <mesh position={[b.cx, b.platformH - 0.04, b.cz]} material={M.stoneDark()}>
+      <mesh position={[b.cx, b.platformH - 0.08, b.cz]} material={M.stoneDark()}>
         <boxGeometry args={[b.w + 2.5, 0.08, b.d + 2.5]} />
       </mesh>
       {b.interior && (
-        <mesh rotation-x={-Math.PI / 2} position={[b.cx, b.platformH + 0.01, b.cz]} receiveShadow material={toon(b.id === 'chantang' ? '#a67b55' : '#9a6a4a')}>
+        <mesh rotation-x={-Math.PI / 2} position={[b.cx, b.platformH + 0.02, b.cz]} receiveShadow material={toon(b.id === 'chantang' ? '#a67b55' : '#9a6a4a')}>
           <planeGeometry args={[b.w, b.d]} />
         </mesh>
       )}
@@ -239,22 +246,11 @@ function Building({ b }: { b: BuildingSpec }) {
   );
 }
 
-/** 门前台阶：每一级从地面垒起，一级比一级矮、一级比一级靠外 */
+/** 门前台阶：每一级从地面垒起，一级比一级矮、一级比一级靠外（尺寸见 plan.ts 的 stepBoxes） */
 function Steps({ b, d }: { b: BuildingSpec; d: Door }) {
-  const n = Math.max(2, Math.round(b.platformH / 0.2));
-  const h = b.platformH / n;
-  const items: JSX.Element[] = [];
-  for (let i = 0; i < n; i++) {
-    const height = h * (n - i);       // 第 i 级（由内向外）的高度
-    const out = 1.2 + i * 0.36 + 0.18;
-    let x = b.cx, z = b.cz, w = d.width + 0.8, dd = 0.36;
-    if (d.side === 's') { x += d.offset; z += b.d / 2 + out; }
-    else if (d.side === 'n') { x += d.offset; z -= b.d / 2 + out; }
-    else if (d.side === 'e') { z += d.offset; x += b.w / 2 + out; [w, dd] = [dd, w]; }
-    else { z += d.offset; x -= b.w / 2 + out; [w, dd] = [dd, w]; }
-    items.push(<mesh key={i} position={[x, height / 2, z]} material={i % 2 ? M.stone() : M.stoneDark()} receiveShadow><boxGeometry args={[w, height, dd]} /></mesh>);
-  }
-  return <group>{items}</group>;
+  return <group>{stepBoxes(b, d).map((st, i) => (
+    <mesh key={i} position={[st.x, st.h / 2, st.z]} material={i % 2 ? M.stone() : M.stoneDark()} receiveShadow><boxGeometry args={[st.w, st.h, st.d]} /></mesh>
+  ))}</group>;
 }
 
 function Roof({ b, top, mat }: { b: BuildingSpec; top: number; mat: THREE.Material }) {
@@ -339,10 +335,31 @@ function Candle({ x, y, z }: { x: number; y: number; z: number }) {
 /** 蒲团：圆鼓鼓的草编坐垫，高约 0.2 米 */
 export const CUSHION_H = 0.2;
 const cushionGeo = new THREE.LatheGeometry([[0, 0], [0.36, 0], [0.42, 0.06], [0.42, 0.13], [0.36, 0.19], [0, 0.2]].map(([x, y]) => new THREE.Vector2(x, y)), 24);
+/** 大殿拜垫：长圆形，跪拜时膝、手、额都落在垫上（人物朝北，垫子往前伸） */
+export const PAD = { w: 0.82, l: 1.25, t: 0.16, fwd: 0.32 };
+const padGeo = (() => {
+  const { w, l } = PAD, r = 0.3;
+  const sh = new THREE.Shape();
+  sh.moveTo(-w / 2 + r, -l / 2); sh.lineTo(w / 2 - r, -l / 2); sh.quadraticCurveTo(w / 2, -l / 2, w / 2, -l / 2 + r);
+  sh.lineTo(w / 2, l / 2 - r); sh.quadraticCurveTo(w / 2, l / 2, w / 2 - r, l / 2); sh.lineTo(-w / 2 + r, l / 2);
+  sh.quadraticCurveTo(-w / 2, l / 2, -w / 2, l / 2 - r); sh.lineTo(-w / 2, -l / 2 + r); sh.quadraticCurveTo(-w / 2, -l / 2, -w / 2 + r, -l / 2);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: PAD.t - 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.04, bevelSegments: 3, curveSegments: 8 });
+  g.rotateX(-Math.PI / 2); g.translate(0, 0.03, 0);
+  return g;
+})();
+function HallPad({ x, y, z, mat, scale = 1, onPick }: { x: number; y: number; z: number; mat: THREE.Material; scale?: number; onPick?: () => void }) {
+  return (
+    <mesh position={[x, y, z - PAD.fwd * scale]} scale={[scale, 1, scale]} geometry={padGeo} material={mat} receiveShadow castShadow
+      onClick={onPick ? (e: ThreeEvent<MouseEvent>) => { if (e.delta < 8) { e.stopPropagation(); markPick(); onPick(); } } : undefined}
+      onPointerOver={onPick ? () => { document.body.style.cursor = 'pointer'; } : undefined}
+      onPointerOut={onPick ? () => { document.body.style.cursor = ''; } : undefined} />
+  );
+}
+
 function Cushion({ x, y, z, mat, scale = 1, onPick }: { x: number; y: number; z: number; mat: THREE.Material; scale?: number; onPick?: () => void }) {
   return (
     <mesh position={[x, y, z]} scale={scale} geometry={cushionGeo} material={mat} receiveShadow castShadow
-      onClick={onPick ? (e: ThreeEvent<MouseEvent>) => { if (e.delta < 8) { e.stopPropagation(); onPick(); } } : undefined}
+      onClick={onPick ? (e: ThreeEvent<MouseEvent>) => { if (e.delta < 8) { e.stopPropagation(); markPick(); onPick(); } } : undefined}
       onPointerOver={onPick ? () => { document.body.style.cursor = 'pointer'; } : undefined}
       onPointerOut={onPick ? () => { document.body.style.cursor = ''; } : undefined} />
   );
@@ -364,6 +381,7 @@ function HallInterior({ lowDetail }: { lowDetail: boolean }) {
   return (
     <group>
       <Lining cx={H.cx} cz={H.cz} w={H.w} d={H.d} y={y} h={7.4} color="#d9a476" sides={['n', 'e', 'w']} />
+      <Mural x={H.cx} y={y} z={H.cz - H.d / 2 + 0.3} w={H.w - 5} h={7} />
       <SumeruPedestal position={[HALL.buddha.x, y, HALL.buddha.z]} w={4.4} d={3.4} h={1.3} />
       <Buddha position={[HALL.buddha.x, y + 1.3 + 0.75, HALL.buddha.z]} scale={1.15} />
       {/* 两侧侍立：迦叶尊者（东）、阿难尊者（西） */}
@@ -371,43 +389,23 @@ function HallInterior({ lowDetail }: { lowDetail: boolean }) {
         <group key={s} position={[HALL.buddha.x + s * 3.4, y, HALL.buddha.z + 0.6]}>
           <mesh position-y={0.3} material={toon('#b8432f')}><cylinderGeometry args={[0.6, 0.7, 0.6, 12]} /></mesh>
           <mesh position-y={0.62} material={M.gold()}><cylinderGeometry args={[0.62, 0.62, 0.06, 12]} /></mesh>
-          <StandingMonk position={[0, 0.65, 0]} elder={s < 0} />
+          <StandingMonk position={[0, 0.65, 0]} elder={s > 0} />
         </group>
       ))}
-      {/* 供桌：烛台、香炉、供花、供果 */}
-      <mesh position={[HALL.altar.x, y + 0.5, HALL.altar.z]} material={toon('#b8432f')} castShadow><boxGeometry args={[4.6, 1, 1]} /></mesh>
-      <mesh position={[HALL.altar.x, y + 1.02, HALL.altar.z]} material={toon('#f0d98a')}><boxGeometry args={[4.8, 0.05, 1.12]} /></mesh>
-      <mesh position={[HALL.altar.x, y + 0.5, HALL.altar.z + 0.51]} material={M.gold()}><planeGeometry args={[3.6, 0.6]} /></mesh>
-      <Candle x={HALL.altar.x - 1.9} y={y + 1.04} z={HALL.altar.z} />
-      <Candle x={HALL.altar.x + 1.9} y={y + 1.04} z={HALL.altar.z} />
-      <mesh position={[HALL.altar.x, y + 1.2, HALL.altar.z]} material={M.bronze()}><cylinderGeometry args={[0.3, 0.22, 0.32, 16]} /></mesh>
-      {[-1, 1].map((s) => (
-        <group key={s} position={[HALL.altar.x + s * 1.1, y + 1.04, HALL.altar.z]}>
-          <mesh position-y={0.2} material={toon('#5f9ea0')}><cylinderGeometry args={[0.08, 0.12, 0.4, 12]} /></mesh>
-          <mesh position-y={0.5} material={toon('#f2a7b5')}><sphereGeometry args={[0.13, 10, 8]} /></mesh>
-          <mesh position={[0.12, 0.4, 0]} rotation-z={-0.6} material={toon('#6aa057')}><sphereGeometry args={[0.1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh>
-        </group>
-      ))}
-      {[-0.55, 0.55].map((dx) => (
-        <group key={dx} position={[HALL.altar.x + dx, y + 1.04, HALL.altar.z + 0.15]}>
-          <mesh position-y={0.04} material={M.gold()}><cylinderGeometry args={[0.16, 0.1, 0.08, 12]} /></mesh>
-          {[0, 1, 2].map((i) => <mesh key={i} position={[Math.cos(i * 2.1) * 0.06, 0.13, Math.sin(i * 2.1) * 0.06]} material={toon(dx < 0 ? '#f08a3a' : '#e94f3a')}><sphereGeometry args={[0.07, 8, 6]} /></mesh>)}
-        </group>
-      ))}
+      {/* 佛前供桌：五供、供果、净水、长明灯（见 Altar.tsx） */}
+      <Altar x={HALL.altar.x} y={y} z={HALL.altar.z} />
       <pointLight position={[HALL.altar.x, y + 3, HALL.altar.z + 2]} intensity={30} distance={16} decay={1.3} color="#ffd8a0" />
       <pointLight position={[H.cx, y + 5.5, H.cz + 4]} intensity={22} distance={24} decay={1.2} color="#fff0d8" />
       {[[-4.5, -3], [4.5, -3], [-4.5, 3], [4.5, 3]].map(([dx, dz], i) => (
         <Banner key={i} x={H.cx + dx} z={H.cz + dz} top={top - 0.1} color={i % 2 ? '#e3a83c' : '#c7503f'} />
       ))}
-      {/* 主拜垫（住持）与信众蒲团（可点击坐下） */}
-      <Cushion x={HALL.mainCushion.x} y={y} z={HALL.mainCushion.z} mat={toon('#b8432f')} scale={1.25} />
-      {HALL.cushions.map((c, i) => <Cushion key={i} x={c.x} y={y} z={c.z} mat={toon(PAL.cushion)} onPick={() => requestCushion(i)} />)}
-      {!lowDetail && HALL.arhats.map((a, i) => (
-        <group key={i}>
-          <mesh position={[a.x, y + 0.4, a.z]} material={M.woodDark()}><boxGeometry args={[1.2, 0.8, 1.2]} /></mesh>
-          <SeatedFigure scale={0.5} material={toon(['#b07a4a', '#8c6a45', '#9b5a3a'][i % 3])} position={[a.x, y + 0.8, a.z]} rotationY={a.ry} monk />
-        </group>
-      ))}
+      {/* 正中主拜垫与两序蒲团，都可点击走过去跪拜 */}
+      {HALL.cushions.map((c, i) => i === MAIN_CUSHION
+        ? <HallPad key={i} x={c.x} y={y} z={c.z} mat={toon('#b8432f')} scale={1.15} onPick={() => requestCushion(i)} />
+        : <HallPad key={i} x={c.x} y={y} z={c.z} mat={toon(PAL.cushion)} onPick={() => requestCushion(i)} />)}
+      {/* 十八罗汉：东西两壁各九尊 */}
+      <ArhatRow side={-1} x={H.cx - H.w / 2 + 1.05} z0={H.cz - H.d / 2 + 1.3} z1={H.cz - H.d / 2 + 14.3} y={y} specs={ARHATS.slice(0, 9)} lowDetail={lowDetail} />
+      <ArhatRow side={1} x={H.cx + H.w / 2 - 1.05} z0={H.cz - H.d / 2 + 1.3} z1={H.cz - H.d / 2 + 14.3} y={y} specs={ARHATS.slice(9)} lowDetail={lowDetail} />
       <mesh position={[H.cx - 3.2, y + 0.45, HALL.altar.z + 0.6]} material={M.woodDark()}><cylinderGeometry args={[0.3, 0.3, 0.9, 12]} /></mesh>
       <mesh position={[H.cx - 3.2, y + 1.05, HALL.altar.z + 0.6]} material={M.bronze()}><sphereGeometry args={[0.38, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2]} /></mesh>
       <mesh position={[H.cx + 3.2, y + 0.45, HALL.altar.z + 0.6]} material={M.woodDark()}><cylinderGeometry args={[0.3, 0.3, 0.9, 12]} /></mesh>
@@ -421,7 +419,7 @@ function ChantangInterior() {
   return (
     <group>
       {/* 内墙灰白（只朝内渲染，不影响外观） */}
-      <Lining cx={C.cx} cz={C.cz} w={C.w} d={C.d} y={y} h={5.4} color="#ece6da" sides={['n', 's', 'e']} />
+      <Lining cx={C.cx} cz={C.cz} w={C.w} d={C.d} y={y} h={5.4} color="#ece6da" sides={['n', 's', 'w']} />
       {CHANTANG.benches.map((b, i) => (
         <group key={i}>
           <mesh position={[(b.x0 + b.x1) / 2, y + b.h / 2, (b.z0 + b.z1) / 2]} material={M.wood()} receiveShadow castShadow>
@@ -433,17 +431,17 @@ function ChantangInterior() {
         </group>
       ))}
       {CHANTANG.seats.map(([x, z], i) => <Cushion key={i} x={x} y={y + 0.49} z={z} mat={toon(PAL.cushionDark)} scale={0.9} />)}
-      <mesh position={[CHANTANG.shrine.x + 0.1, y + 1.5, CHANTANG.shrine.z]} material={M.woodDark()}><boxGeometry args={[1.0, 3, 2.4]} /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 0.41, y + 1.6, CHANTANG.shrine.z]} rotation-y={-Math.PI / 2} material={toon('#3d2f25')}><planeGeometry args={[1.8, 2.2]} /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 0.5, y + 0.45, CHANTANG.shrine.z]} material={M.wood()}><boxGeometry args={[0.8, 0.9, 1.6]} /></mesh>
-      <SeatedFigure scale={0.55} material={toon('#c9a46a')} position={[CHANTANG.shrine.x - 0.5, y + 0.9, CHANTANG.shrine.z]} rotationY={-Math.PI / 2} monk />
-      <mesh position={[CHANTANG.shrine.x - 1.3, y + 0.4, CHANTANG.shrine.z]} material={M.wood()}><boxGeometry args={[0.5, 0.8, 1]} /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 1.3, y + 0.9, CHANTANG.shrine.z]} material={M.bronze()}><cylinderGeometry args={[0.15, 0.11, 0.18, 12]} /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 1.3, y + 1.15, CHANTANG.shrine.z]}><cylinderGeometry args={[0.01, 0.01, 0.32, 4]} /><meshBasicMaterial color="#e2583a" /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 0.5, y + 1.0, CHANTANG.shrine.z + 1.6]} rotation-z={0.15} material={M.wood()}><boxGeometry args={[0.08, 1.6, 0.14]} /></mesh>
-      <mesh position={[CHANTANG.shrine.x - 0.5, y + 1.0, CHANTANG.shrine.z - 1.6]} material={M.bronze()}><cylinderGeometry args={[0.08, 0.06, 0.12, 12]} /></mesh>
+      {/* 圣僧龛：靠西墙，面朝东（禅堂门） */}
+      <Niche position={[CHANTANG.shrine.x - 0.05, y, CHANTANG.shrine.z]} rotationY={Math.PI / 2} />
+      <mesh position={[CHANTANG.shrine.x + 0.15, y + 0.45, CHANTANG.shrine.z]} material={M.wood()}><boxGeometry args={[0.9, 0.9, 1.7]} /></mesh>
+      <ShengSeng position={[CHANTANG.shrine.x + 0.1, y + 1.02, CHANTANG.shrine.z]} rotationY={Math.PI / 2} scale={0.62} />
+      <mesh position={[CHANTANG.shrine.x + 1.2, y + 0.4, CHANTANG.shrine.z]} material={M.wood()}><boxGeometry args={[0.5, 0.8, 1]} /></mesh>
+      <mesh position={[CHANTANG.shrine.x + 1.2, y + 0.9, CHANTANG.shrine.z]} material={M.bronze()}><cylinderGeometry args={[0.15, 0.11, 0.18, 12]} /></mesh>
+      <mesh position={[CHANTANG.shrine.x + 1.2, y + 1.15, CHANTANG.shrine.z]}><cylinderGeometry args={[0.01, 0.01, 0.32, 4]} /><meshBasicMaterial color="#e2583a" /></mesh>
+      <mesh position={[CHANTANG.shrine.x + 0.4, y + 1.0, CHANTANG.shrine.z + 1.6]} rotation-z={-0.15} material={M.wood()}><boxGeometry args={[0.08, 1.6, 0.14]} /></mesh>
+      <mesh position={[CHANTANG.shrine.x + 0.4, y + 1.0, CHANTANG.shrine.z - 1.6]} material={M.bronze()}><cylinderGeometry args={[0.08, 0.06, 0.12, 12]} /></mesh>
       <pointLight position={[C.cx - 1, y + 4, C.cz]} intensity={14} distance={20} decay={1.1} color="#fff1dc" />
-      <pointLight position={[CHANTANG.shrine.x - 1.5, y + 2, CHANTANG.shrine.z]} intensity={5} distance={7} decay={1.3} color="#ffc890" />
+      <pointLight position={[CHANTANG.shrine.x + 1.6, y + 2.2, CHANTANG.shrine.z]} intensity={5} distance={7} decay={1.3} color="#ffc890" />
     </group>
   );
 }
@@ -452,39 +450,43 @@ function TianwangInterior() {
   const T = LAYOUT.tianwang; const y = 0.6;
   return (
     <group>
-      <mesh position={[T.cx, y + 0.5, T.cz]} material={toon('#b8432f')}><boxGeometry args={[3, 1, 2]} /></mesh>
-      <mesh position={[T.cx, y + 1.02, T.cz]} material={M.gold()}><boxGeometry args={[3.1, 0.05, 2.1]} /></mesh>
-      {/* 弥勒（布袋相，简化） */}
-      <group position={[T.cx, y + 1.05, T.cz]}>
-        <mesh position-y={0.55} scale={[1, 0.9, 0.9]} material={M.gold()}><sphereGeometry args={[0.7, 24, 16]} /></mesh>
-        <mesh position-y={1.45} material={M.gold()}><sphereGeometry args={[0.36, 20, 16]} /></mesh>
-        <mesh position={[0, 1.38, 0.33]} rotation-z={Math.PI} material={toon('#5a3a12')}><torusGeometry args={[0.1, 0.018, 4, 12, Math.PI]} /></mesh>
-        {[-1, 1].map((s) => <mesh key={s} position={[s * 0.12, 1.52, 0.32]} material={toon('#5a3a12')}><torusGeometry args={[0.04, 0.01, 4, 10, Math.PI]} /></mesh>)}
-      </group>
-      <pointLight position={[T.cx, y + 3, T.cz + 2]} intensity={14} distance={12} decay={1.3} color="#ffe2b8" />
+      <TianwangStatues cx={T.cx} cz={T.cz} y={y} />
+      {/* 四大天王：东侧持国、增长，西侧广目、多闻，面朝殿中 */}
+      {TIANWANG_KINGS.map((k) => (
+        <group key={k.kind}>
+          <mesh position={[k.x + Math.sign(k.x) * 0.15, y + 0.15, k.z]} material={M.woodDark()}><boxGeometry args={[2.0, 0.3, 2.0]} /></mesh>
+          <HeavenlyKing kind={k.kind} position={[k.x, y + 0.3, k.z]} rotationY={k.x > 0 ? -Math.PI / 2 : Math.PI / 2} scale={1.2} />
+        </group>
+      ))}
+      <pointLight position={[T.cx, y + 3, T.cz + 3]} intensity={14} distance={12} decay={1.3} color="#ffe2b8" />
+      <pointLight position={[T.cx, y + 3, T.cz - 3]} intensity={10} distance={10} decay={1.3} color="#ffe2b8" />
+      {[-1, 1].map((s) => <pointLight key={s} position={[T.cx + s * 4.6, y + 3.4, T.cz]} intensity={10} distance={9} decay={1.3} color="#ffe2b8" />)}
     </group>
   );
 }
 
-function Tree({ x, z, kind }: { x: number; z: number; kind: 'bai' | 'yinxing' }) {
+function Tree({ x, z, kind }: { x: number; z: number; kind: TreeKind }) {
   const seed = Math.abs(Math.sin(x * 12.9898 + z * 78.233));
-  const h = kind === 'bai' ? 7 + seed * 2.5 : 6 + seed * 2;
-  const leaf = toon(kind === 'bai' ? PAL.leafBai : PAL.leafYin);
-  const leaf2 = toon(kind === 'bai' ? '#3f6643' : '#b4b04a');
+  const h = kind === 'bai' ? 7 + seed * 2.5 : kind === 'feng' ? 4.6 + seed * 1.4 : 6 + seed * 2;
+  const c1 = kind === 'bai' ? PAL.leafBai : kind === 'feng' ? PAL.leafFeng : PAL.leafYin;
+  const c2 = kind === 'bai' ? '#3f6643' : kind === 'feng' ? PAL.leafFeng2 : PAL.leafYin2;
+  const leaf = toon(c1), leaf2 = toon(c2);
   const blobs: [number, number, number, THREE.Material][] = kind === 'bai'
     ? [[0, 0.5, 1.7, leaf], [0, 0.7, 1.35, leaf2], [0, 0.88, 0.95, leaf]]
-    : [[0, 0.72, 2.0, leaf], [1.1, 0.62, 1.2, leaf2], [-1.0, 0.66, 1.3, leaf2]];
+    : kind === 'feng'
+      ? [[0, 0.78, 1.5, leaf], [0.9, 0.66, 1.0, leaf2], [-0.8, 0.7, 1.05, leaf2], [0.1, 0.95, 0.8, leaf2]]
+      : [[0, 0.72, 2.0, leaf], [1.1, 0.62, 1.2, leaf2], [-1.0, 0.66, 1.3, leaf2], [0.2, 0.92, 1.1, leaf2]];
   return (
     <group position={[x, 0, z]}>
-      <mesh position-y={h * 0.3} material={toon(PAL.trunk)} castShadow><cylinderGeometry args={[0.2, 0.36, h * 0.6, 8]} /></mesh>
+      <mesh position-y={h * 0.3} material={toon(PAL.trunk)} castShadow><cylinderGeometry args={[kind === 'feng' ? 0.14 : 0.2, kind === 'feng' ? 0.24 : 0.36, h * 0.6, 8]} /></mesh>
       {blobs.map(([dx, fy, r, m], i) => (
-        <mesh key={i} position={[dx, h * fy, i % 2 ? 0.3 : -0.2]} material={m} castShadow><sphereGeometry args={[r, 14, 10]} /></mesh>
+        <mesh key={i} position={[dx, h * fy, i % 2 ? 0.3 : -0.2]} material={m} castShadow><icosahedronGeometry args={[r, 1]} /></mesh>
       ))}
     </group>
   );
 }
 
-function StoneLantern({ x, z }: { x: number; z: number }) {
+export function StoneLantern({ x, z }: { x: number; z: number }) {
   return (
     <group position={[x, 0, z]}>
       <mesh position-y={0.15} material={M.stoneDark()}><boxGeometry args={[0.7, 0.3, 0.7]} /></mesh>
@@ -510,7 +512,11 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
     r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32);
     return new THREE.CanvasTexture(c);
   }, []);
+  const smokeMat = useRef<THREE.PointsMaterial>(null);
   useFrame((_, dt) => {
+    // 刚上过香时烟浓一些
+    const lit = Date.now() - useStore.getState().incenseAt < INCENSE_MS;
+    if (smokeMat.current) smokeMat.current.opacity += ((lit ? 0.45 : 0.22) - smokeMat.current.opacity) * Math.min(1, dt);
     const a = smokeGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < a.count; i++) {
       let y = a.getY(i) + dt * 0.35; let x = a.getX(i) + Math.sin(y * 2 + i) * dt * 0.08;
@@ -524,19 +530,24 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
   return (
     <group>
       <group position={[B.x, 0, B.z]}>
-        <mesh position-y={0.25} material={M.stoneDark()}><boxGeometry args={[2.2, 0.5, 2.2]} /></mesh>
-        {[0, 1, 2].map((i) => (
-          <mesh key={i} position={[Math.cos((i * 2 * Math.PI) / 3) * 0.55, 0.75, Math.sin((i * 2 * Math.PI) / 3) * 0.55]} material={M.bronze()}><cylinderGeometry args={[0.08, 0.1, 0.5, 8]} /></mesh>
-        ))}
-        <mesh position-y={1.6} material={M.bronze()}><sphereGeometry args={[0.8, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} /></mesh>
-        <mesh position-y={1.6} rotation-x={Math.PI / 2} material={M.bronze()}><torusGeometry args={[0.8, 0.07, 6, 24]} /></mesh>
-        {[-1, 1].map((s) => <mesh key={s} position={[s * 0.78, 1.8, 0]} rotation-y={Math.PI / 2} material={M.bronze()}><torusGeometry args={[0.16, 0.04, 6, 12, Math.PI]} /></mesh>)}
+        <Censer />
         <points geometry={smokeGeo} position-y={1.7}>
-          <pointsMaterial map={puff} color="#f1eee8" size={0.6} transparent opacity={0.25} depthWrite={false} />
+          <pointsMaterial ref={smokeMat} map={puff} color="#f1eee8" size={0.6} transparent opacity={0.25} depthWrite={false} />
         </points>
+        <IncenseSticks />
+      </group>
+      {/* 烛台：上香前在这里点香 */}
+      <group position={[B.x + CANDLE_STAND.dx, 0, B.z + CANDLE_STAND.dz]}>
+        <mesh position-y={0.45} material={M.stoneDark()}><boxGeometry args={[0.9, 0.9, 0.6]} /></mesh>
+        <mesh position-y={0.92} material={M.stone()}><boxGeometry args={[1.0, 0.06, 0.7]} /></mesh>
+        <mesh position-y={1.25} material={toon('#d9cfa8', { transparent: true, opacity: 0.55 })}><boxGeometry args={[0.8, 0.6, 0.5]} /></mesh>
+        <mesh position-y={1.6} material={M.bronze()}><coneGeometry args={[0.6, 0.22, 4]} /></mesh>
+        <Candle x={-0.2} y={0.95} z={0} />
+        <Candle x={0.2} y={0.95} z={0} />
       </group>
       {COURTYARD.trees.slice(0, lowDetail ? 8 : undefined).map((t, i) => <Tree key={i} {...t} />)}
-      {[[-2.8, 14], [2.8, 14], [-2.8, -4], [2.8, -4], [-2.8, 32], [2.8, 32]].map(([x, z], i) => <StoneLantern key={i} x={x} z={z} />)}
+      {DECOR.lanterns.map(([x, z], i) => <StoneLantern key={i} x={x} z={z} />)}
+      <Autumn lowDetail={lowDetail} />
       <mesh position={[(pond.x0 + pond.x1) / 2, 0.15, (pond.z0 + pond.z1) / 2]} material={M.stoneDark()}><boxGeometry args={[pond.x1 - pond.x0 + 0.6, 0.3, pond.z1 - pond.z0 + 0.6]} /></mesh>
       <mesh rotation-x={-Math.PI / 2} position={[(pond.x0 + pond.x1) / 2, 0.31, (pond.z0 + pond.z1) / 2]} material={toon(PAL.water)}>
         <planeGeometry args={[pond.x1 - pond.x0, pond.z1 - pond.z0]} />
@@ -550,78 +561,334 @@ function Courtyard({ lowDetail }: { lowDetail: boolean }) {
       {[[-30, 40], [36, 42], [-30, -38], [36, -38], [-12, 42], [12, 42]].map(([x, z], i) => (
         <mesh key={i} position={[x, 0.4, z]} scale={[1.4, 0.8, 1]} rotation-y={i} material={toon('#b3ad9d')}><dodecahedronGeometry args={[0.8, 0]} /></mesh>
       ))}
-      {!lowDetail && [[-31, 30], [37, 25], [-31, -20]].map(([x, z], k) => (
-        <group key={k} position={[x, 0, z]}>
-          {Array.from({ length: 7 }, (_, i) => (
-            <mesh key={i} position={[Math.cos(i * 2.4) * 0.8, 2.2, Math.sin(i * 2.4) * 0.8]} rotation-z={Math.cos(i) * 0.08} material={toon('#7fa35a')}><cylinderGeometry args={[0.05, 0.06, 4.4, 6]} /></mesh>
-          ))}
-          <mesh position-y={3.8} material={toon('#8cb565')}><sphereGeometry args={[1.3, 12, 8]} /></mesh>
+    </group>
+  );
+}
+
+const INCENSE_MS = 3 * 60_000;
+/** 烛台相对香炉的位置（香炉东南，人站在香炉南边） */
+export const CANDLE_STAND = { dx: 2.4, dz: 0 };
+/** 上香时插的三支香：先中、次右、后左（以上香的人面朝大殿为准） */
+export const STICK_X = [0, 0.16, -0.16];
+
+/** 庭院宝鼎香炉：八角石座、三足、鼓腹、两立耳，炉里有香灰和残香 */
+function Censer() {
+  const bronze = useMemo(() => toon(PAL.bronze, { side: THREE.DoubleSide }), []);
+  const dark = useMemo(() => toon('#5e4630'), []);
+  const belly = useMemo(() => new THREE.LatheGeometry([[0.05, 0.62], [0.5, 0.64], [0.82, 0.82], [0.95, 1.1], [0.92, 1.38], [0.8, 1.52], [0.86, 1.6], [0.94, 1.64]].map(([x, y]) => new THREE.Vector2(x, y)), 32), []);
+  const stubs = useMemo(() => Array.from({ length: 26 }, (_, i) => {
+    const a = i * 2.4, r = 0.15 + ((i * 37) % 60) / 100;
+    return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: 0.04 + ((i * 13) % 10) / 70, t: ((i * 7) % 5) / 30 };
+  }), []);
+  return (
+    <group>
+      <mesh position-y={0.22} rotation-y={Math.PI / 8} material={M.stoneDark()} castShadow><cylinderGeometry args={[1.25, 1.32, 0.44, 8]} /></mesh>
+      <mesh position-y={0.5} rotation-y={Math.PI / 8} material={M.stone()}><cylinderGeometry args={[1.08, 1.12, 0.12, 8]} /></mesh>
+      {/* 三足：上端兽首 */}
+      {[0, 1, 2].map((i) => {
+        const a = (i * 2 * Math.PI) / 3 + Math.PI / 2;
+        return (
+          <group key={i} position={[Math.cos(a) * 0.56, 0, Math.sin(a) * 0.56]}>
+            <mesh position-y={0.62} material={bronze}><cylinderGeometry args={[0.09, 0.13, 0.28, 10]} /></mesh>
+            <mesh position-y={0.82} material={dark}><sphereGeometry args={[0.13, 12, 10]} /></mesh>
+          </group>
+        );
+      })}
+      <mesh geometry={belly} material={bronze} castShadow />
+      {/* 腹部纹带与兽面 */}
+      <mesh position-y={1.12} rotation-x={Math.PI / 2} material={dark}><torusGeometry args={[0.955, 0.035, 6, 40]} /></mesh>
+      {[0, 1, 2, 3].map((i) => {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        return <mesh key={i} position={[Math.cos(a) * 0.94, 1.12, Math.sin(a) * 0.94]} rotation-y={-a + Math.PI / 2} material={dark}><circleGeometry args={[0.11, 16]} /></mesh>;
+      })}
+      <mesh position-y={1.64} rotation-x={Math.PI / 2} material={bronze}><torusGeometry args={[0.93, 0.05, 8, 40]} /></mesh>
+      {/* 两立耳 */}
+      {[-1, 1].map((s) => (
+        <mesh key={s} position={[s * 0.72, 1.9, 0]} rotation-y={Math.PI / 2} scale={[1, 1.3, 1]} material={bronze}><torusGeometry args={[0.2, 0.05, 6, 16, Math.PI]} /></mesh>
+      ))}
+      {[-1, 1].map((s) => [-1, 1].map((t) => <mesh key={s + '' + t} position={[s * 0.72, 1.75, t * 0.2]} material={bronze}><cylinderGeometry args={[0.05, 0.05, 0.25, 8]} /></mesh>))}
+      {/* 香灰与残香 */}
+      <mesh position-y={1.5} rotation-x={-Math.PI / 2} material={toon('#cfc3a3')}><circleGeometry args={[0.84, 32]} /></mesh>
+      {stubs.map((b, i) => (
+        <mesh key={i} position={[b.x, 1.5 + b.h / 2, b.z]} rotation={[b.t, 0, -b.t]} material={toon(i % 3 ? '#8a3a28' : '#5a3a2a')}><cylinderGeometry args={[0.01, 0.01, b.h, 4]} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** 上香后香炉里插着的三支香，约三分钟后燃尽 */
+function IncenseSticks() {
+  const g = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const el = Date.now() - useStore.getState().incenseAt;
+    if (!g.current) return;
+    g.current.visible = el < INCENSE_MS;
+    if (g.current.visible) g.current.scale.y = 1 - (el / INCENSE_MS) * 0.7;
+  });
+  return (
+    <group ref={g} position-y={1.5} visible={false}>
+      {STICK_X.map((dx) => (
+        <group key={dx} position={[dx, 0, 0.1]}>
+          <mesh position-y={0.3} material={toon('#a8452a')}><cylinderGeometry args={[0.014, 0.014, 0.6, 5]} /></mesh>
+          <mesh position-y={0.6}><sphereGeometry args={[0.022, 6, 4]} /><meshBasicMaterial color="#ff6a2a" toneMapped={false} /></mesh>
         </group>
       ))}
     </group>
   );
 }
 
-function BellDrumTower({ x, z, kind }: { x: number; z: number; kind: 'bell' | 'drum' }) {
+/** 钟楼、鼓楼：红墙砖台、石阶登楼，台上木构楼阁四面栏杆；楼上悬大钟（撞木）或架大鼓 */
+function BellDrumTower({ t }: { t: Tower }) {
   const roof = useMemo(() => hipRoof(7.4, 7.4, 2.4, 0.8), []);
   const roofMat = useMemo(() => toon('#ffffff', { map: tileTexture(PAL.roofGrey), side: THREE.DoubleSide, key: 'roof-tower' }), []);
-  const bell = useMemo(() => new THREE.LatheGeometry([[0, 1.3], [0.35, 1.25], [0.5, 0.9], [0.55, 0.3], [0.7, 0]].map(([a, b]) => new THREE.Vector2(a, b)), 20), []);
-  return (
-    <group position={[x, 0, z]}>
-      <mesh position-y={1.6} material={toon(PAL.wallYellow)} castShadow><boxGeometry args={[6, 3.2, 6]} /></mesh>
-      <mesh position={[0, 1.2, 3.01]} material={toon('#6b4a35')}><planeGeometry args={[1.4, 2.4]} /></mesh>
-      <mesh position-y={3.3} material={M.stone()}><boxGeometry args={[6.4, 0.2, 6.4]} /></mesh>
-      {[[-2.5, -2.5], [2.5, -2.5], [-2.5, 2.5], [2.5, 2.5]].map(([dx, dz], i) => (
-        <mesh key={i} position={[dx, 4.9, dz]} material={M.column()}><cylinderGeometry args={[0.16, 0.18, 3.2, 10]} /></mesh>
-      ))}
-      <mesh position-y={6.3} material={M.teal()}><boxGeometry args={[5.6, 0.4, 5.6]} /></mesh>
-      {kind === 'bell'
-        ? <mesh geometry={bell} position-y={4.2} material={M.bronze()} />
-        : <mesh position-y={4.8} rotation-z={Math.PI / 2} material={toon('#b8432f')}><cylinderGeometry args={[0.8, 0.8, 0.9, 20]} /></mesh>}
-      <mesh geometry={roof} position-y={6.5} material={roofMat} castShadow />
-      <Plaque text={kind === 'bell' ? '钟楼' : '鼓楼'} position={[0, 2.8, 3.02]} scale={0.7} />
-    </group>
-  );
-}
-
-/** 远山：三层由近到远、颜色由深到浅的圆润山丘 */
-function Hills({ lowDetail }: { lowDetail: boolean }) {
-  const hills = useMemo(() => {
-    const out: { x: number; z: number; r: number; h: number; c: string }[] = [];
-    const layers = [{ r: 120, c: '#8fae79', n: 12 }, { r: 175, c: '#9fbaa0', n: 14 }, { r: 240, c: '#b9cfc6', n: 16 }];
-    layers.forEach((L, li) => {
-      for (let i = 0; i < L.n; i++) {
-        const a = (i / L.n) * Math.PI * 2 + li * 0.7;
-        const k = Math.abs(Math.sin(i * 12.7 + li * 3.1));
-        out.push({ x: Math.sin(a) * L.r, z: Math.cos(a) * L.r - 10, r: 35 + k * 30 + li * 10, h: 22 + k * 28 + li * 14, c: L.c });
-      }
-    });
-    return lowDetail ? out.filter((_, i) => i % 2 === 0) : out;
-  }, [lowDetail]);
+  const bellGeo = useMemo(() => new THREE.LatheGeometry([[0, 1.35], [0.3, 1.33], [0.45, 1.2], [0.5, 0.9], [0.53, 0.4], [0.6, 0.12], [0.68, 0]].map(([a, b]) => new THREE.Vector2(a, b)), 28), []);
+  const ram = useRef<THREE.Group>(null), bell = useRef<THREE.Group>(null), sticks = useRef<THREE.Group[]>([]);
+  const H = TOWER_H, isBell = t.kind === 'bell';
+  const wood = M.column(), rail = toon('#8e2a22'), stoneM = M.stone();
+  useFrame(() => {
+    const now = performance.now();
+    if (isBell && ram.current && bell.current) {
+      const e = (now - strike.bellAt) / 1000;
+      // 0~0.6 秒往后拉，0.6 秒撞上，之后回弹、钟身微晃
+      const back = e < 0.6 ? Math.sin((e / 0.6) * Math.PI / 2) * 0.45 : e < 0.75 ? 0.45 * (1 - (e - 0.6) / 0.15) - 0.05 : Math.max(0, 0.12 * Math.exp(-(e - 0.75) * 2) * Math.sin((e - 0.75) * 6));
+      ram.current.position.z = back;
+      bell.current.rotation.x = e > 0.6 && e < 6 ? -Math.exp(-(e - 0.6) * 0.9) * 0.05 * Math.sin((e - 0.6) * 5) : 0;
+    }
+    if (!isBell) {
+      const e = (now - strike.drumAt) / 1000;
+      sticks.current.forEach((g, i) => {
+        if (!g) return;
+        const active = i === strike.drumHand && e < 0.25;
+        g.rotation.x = active ? -0.9 + Math.min(1, e / 0.08) * 0.9 : -0.6;
+      });
+    }
+  });
+  const sx = t.side < 0 ? -3 : 3; // 石阶所在一侧（相对楼中心）
   return (
     <group>
-      {hills.map((m, i) => (
-        <mesh key={i} position={[m.x, -2, m.z]} scale={[m.r, m.h, m.r]} material={toon(m.c)}>
-          <sphereGeometry args={[1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+      <group position={[t.x, 0, t.z]}>
+        {/* 砖台：红墙、石基、檐口，正面画拱门 */}
+        <mesh position-y={0.2} material={stoneM}><boxGeometry args={[6.4, 0.4, 6.4]} /></mesh>
+        <mesh position-y={(H - 0.12) / 2} material={toon(PAL.wallRed)} castShadow receiveShadow><boxGeometry args={[6, H - 0.12, 6]} /></mesh>
+        <mesh position-y={H - 0.05} material={stoneM} receiveShadow><boxGeometry args={[6.3, 0.1, 6.3]} /></mesh>
+        <mesh position={[0, 1.35, 3.01]} material={toon('#5a3a28')}><planeGeometry args={[1.4, 2.0]} /></mesh>
+        <mesh position={[0, 2.35, 3.01]} material={toon('#5a3a28')}><circleGeometry args={[0.7, 20, 0, Math.PI]} /></mesh>
+        <Plaque text={isBell ? '钟楼' : '鼓楼'} position={[0, 2.95, 3.03]} scale={0.6} />
+        {/* 楼阁：柱、额枋、栏杆 */}
+        {[[-2.5, -2.5], [2.5, -2.5], [-2.5, 2.5], [2.5, 2.5]].map(([dx, dz], i) => (
+          <mesh key={i} position={[dx, H + 1.55, dz]} material={wood} castShadow><cylinderGeometry args={[0.16, 0.18, 3.1, 10]} /></mesh>
+        ))}
+        <mesh position-y={H + 3.05} material={M.teal()}><boxGeometry args={[5.6, 0.4, 5.6]} /></mesh>
+        {/* 四面栏杆，靠石阶一侧在北端留口 */}
+        {([['n', 0, -2.9, 5.8], ['s', 0, 2.9, 5.8]] as const).map(([k, dx, dz, len]) => (
+          <group key={k} position={[dx, H, dz]}>
+            <mesh position-y={0.75} material={rail}><boxGeometry args={[len, 0.08, 0.1]} /></mesh>
+            {Array.from({ length: 12 }).map((_, i) => <mesh key={i} position={[-len / 2 + 0.25 + i * ((len - 0.5) / 11), 0.38, 0]} material={rail}><boxGeometry args={[0.06, 0.75, 0.06]} /></mesh>)}
+          </group>
+        ))}
+        {[-sx, sx].map((x) => {
+          const open = x === sx; // 石阶这一侧留出入口
+          const z0 = open ? -1.0 + 0.1 : -2.9, z1 = 2.9, len = z1 - z0;
+          return (
+            <group key={x} position={[x * 0.967, H, (z0 + z1) / 2]}>
+              <mesh position-y={0.75} material={rail}><boxGeometry args={[0.1, 0.08, len]} /></mesh>
+              {Array.from({ length: open ? 8 : 12 }).map((_, i, arr) => <mesh key={i} position={[0, 0.38, -len / 2 + 0.2 + i * ((len - 0.4) / (arr.length - 1))]} material={rail}><boxGeometry args={[0.06, 0.75, 0.06]} /></mesh>)}
+            </group>
+          );
+        })}
+        {isBell ? (
+          <>
+            {/* 钟架 */}
+            {[-1, 1].map((s) => <mesh key={s} position={[s * 1.1, H + 1.4, 0]} material={M.woodDark()}><boxGeometry args={[0.18, 2.8, 0.18]} /></mesh>)}
+            <mesh position={[0, H + 2.75, 0]} material={M.woodDark()}><boxGeometry args={[2.5, 0.2, 0.22]} /></mesh>
+            <group ref={bell} position={[0, H + 2.65, 0]}>
+              <mesh position-y={-0.1} material={M.bronze()}><torusGeometry args={[0.14, 0.05, 6, 12]} /></mesh>
+              <group position-y={-1.75}>
+                <mesh geometry={bellGeo} material={M.bronze()} castShadow />
+                {[0.35, 0.75, 1.1].map((y) => <mesh key={y} position-y={y} rotation-x={Math.PI / 2} material={toon('#6e5236')}><torusGeometry args={[0.53 - (y > 1 ? 0.06 : 0), 0.02, 4, 28]} /></mesh>)}
+                {/* 撞座（莲花形） */}
+                <mesh position={[0, 0.5, 0.55]} rotation-x={Math.PI / 2} material={toon('#6e5236')}><cylinderGeometry args={[0.13, 0.13, 0.04, 12]} /></mesh>
+              </group>
+            </group>
+            {/* 撞木：两根绳吊着，朝钟的撞座 */}
+            <group ref={ram} position={[0, H + 0.9, 0]}>
+              <mesh position={[0, 0, 1.35]} rotation-x={Math.PI / 2} material={M.wood()} castShadow><cylinderGeometry args={[0.13, 0.13, 1.0, 12]} /></mesh>
+              {[1.05, 1.65].map((z) => <mesh key={z} position={[0, 0.98, z]} material={toon('#d9c9a0')}><cylinderGeometry args={[0.012, 0.012, 1.95, 4]} /></mesh>)}
+              <mesh position={[0, 0, 1.88]} material={toon('#d9c9a0')}><cylinderGeometry args={[0.012, 0.012, 0.5, 4]} /></mesh>
+            </group>
+            <mesh position={[0, H + 1.95, 1.35]} material={M.woodDark()}><boxGeometry args={[0.16, 0.12, 1.2]} /></mesh>
+          </>
+        ) : (
+          <>
+            {/* 鼓架与大鼓：鼓面朝南，人站在南边击鼓 */}
+            {[-1, 1].map((s) => <mesh key={s} position={[s * 0.95, H + 0.65, 0]} material={M.woodDark()}><boxGeometry args={[0.14, 1.3, 0.9]} /></mesh>)}
+            <mesh position={[0, H + 1.35, 0]} rotation-x={Math.PI / 2} material={toon('#b8432f')} castShadow><cylinderGeometry args={[0.82, 0.82, 0.9, 28]} /></mesh>
+            {[-1, 1].map((s) => (
+              <group key={s}>
+                <mesh position={[0, H + 1.35, s * 0.452]} rotation-x={s > 0 ? 0 : Math.PI} material={toon('#efdcb0')}><circleGeometry args={[0.78, 28]} /></mesh>
+                <mesh position={[0, H + 1.35, s * 0.44]} material={toon('#3a2a20')}><torusGeometry args={[0.8, 0.035, 6, 28]} /></mesh>
+              </group>
+            ))}
+            {Array.from({ length: 16 }).map((_, i) => { const a = (i / 16) * Math.PI * 2; return <mesh key={i} position={[Math.cos(a) * 0.8, H + 1.35 + Math.sin(a) * 0.8, 0.44]} material={M.gold()}><sphereGeometry args={[0.03, 6, 4]} /></mesh>; })}
+            {/* 鼓槌 */}
+            {[-1, 1].map((s, i) => (
+              <group key={s} ref={(g) => { if (g) sticks.current[i] = g; }} position={[s * 0.25, H + 0.95, 1.05]}>
+                <mesh position={[0, 0.25, -0.2]} rotation-x={-1.1} material={M.wood()}><cylinderGeometry args={[0.025, 0.03, 0.6, 6]} /></mesh>
+                <mesh position={[0, 0.38, -0.47]} material={toon('#8e2a22')}><sphereGeometry args={[0.05, 8, 6]} /></mesh>
+              </group>
+            ))}
+          </>
+        )}
+        <mesh geometry={roof} position-y={H + 3.25} material={roofMat} castShadow />
+      </group>
+      {/* 石阶与平台 */}
+      <mesh position={[(t.stairX0 + t.stairX1) / 2, (H - 0.12) / 2, (t.landingZ0 + t.landingZ1) / 2]} material={toon(PAL.wallRed)} castShadow><boxGeometry args={[t.stairX1 - t.stairX0 - 0.02, H - 0.12, t.landingZ1 - t.landingZ0 - 0.02]} /></mesh>
+      {/* 平台石板：内侧让开楼台石板 0.16，免得两块同高石板重叠闪烁 */}
+      <mesh position={[(t.stairX0 + t.stairX1) / 2 + (t.side < 0 ? -0.08 : 0.08), H - 0.05, (t.landingZ0 + t.landingZ1) / 2]} material={stoneM} receiveShadow><boxGeometry args={[t.stairX1 - t.stairX0 - 0.16, 0.1, t.landingZ1 - t.landingZ0]} /></mesh>
+      {t.steps.map((st, i) => (
+        <mesh key={i} position={[(t.stairX0 + t.stairX1) / 2, st.h / 2, (st.z0 + st.z1) / 2]} material={i % 2 ? M.stone() : M.stoneDark()} castShadow receiveShadow>
+          <boxGeometry args={[t.stairX1 - t.stairX0, st.h, st.z1 - st.z0]} />
         </mesh>
       ))}
+      {/* 外侧护墙：随石阶一级级降下 */}
+      {t.steps.map((st, i) => (
+        <mesh key={'w' + i} position={[t.side < 0 ? t.stairX0 + 0.1 : t.stairX1 - 0.1, st.h + 0.3, (st.z0 + st.z1) / 2]} material={toon(PAL.wallRed)}>
+          <boxGeometry args={[0.2, 0.6, st.z1 - st.z0 + 0.01]} />
+        </mesh>
+      ))}
+      <mesh position={[t.side < 0 ? t.stairX0 + 0.1 : t.stairX1 - 0.1, H + 0.3, (t.landingZ0 + t.landingZ1) / 2]} material={toon(PAL.wallRed)}><boxGeometry args={[0.2, 0.6, t.landingZ1 - t.landingZ0]} /></mesh>
+      <mesh position={[(t.stairX0 + t.stairX1) / 2, H + 0.3, t.landingZ0 + 0.1]} material={toon(PAL.wallRed)}><boxGeometry args={[t.stairX1 - t.stairX0, 0.6, 0.2]} /></mesh>
     </group>
   );
 }
 
+/**
+ * 远山：三道低矮的山脊线，越远越淡，融进天色（参考 Sansa：天空占画面大半，山只是地平线上一抹）。
+ * 每道山是一圈带起伏顶边的环带，颜色每分钟按天色重算，夜里自然变暗。
+ */
+const RIDGES = [
+  { r: 230, h: [10, 26], base: '#8c9a6a', mix: 0.35, seed: 1 },
+  { r: 290, h: [16, 36], base: '#93a58e', mix: 0.55, seed: 2 },
+  { r: 360, h: [22, 48], base: '#a9bcb8', mix: 0.72, seed: 3 },
+];
+function ridgeGeometry(r: number, h0: number, h1: number, seed: number, seg: number) {
+  const pos: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2;
+    // 几层正弦叠加成山脊，首尾相接
+    const n = 0.5 + 0.28 * Math.sin(a * 3 + seed) + 0.14 * Math.sin(a * 7 + seed * 2.3) + 0.08 * Math.sin(a * 17 + seed * 5.1);
+    const top = h0 + (h1 - h0) * Math.max(0, Math.min(1, n));
+    const x = Math.sin(a) * r, z = Math.cos(a) * r;
+    pos.push(x, -4, z, x, top, z);
+    if (i < seg) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+function Hills({ lowDetail }: { lowDetail: boolean }) {
+  const layers = useMemo(() => RIDGES.map((L) => ({
+    ...L,
+    geo: ridgeGeometry(L.r, L.h[0], L.h[1], L.seed, lowDetail ? 90 : 180),
+    mat: new THREE.MeshBasicMaterial({ color: L.base, side: THREE.DoubleSide, fog: false }),
+  })), [lowDetail]);
+  const tmp = useMemo(() => new THREE.Color(), []);
+  const last = useRef(-1);
+  useFrame(({ scene, clock }) => {
+    const sky = scene.userData.sky as { top: THREE.Color; bottom: THREE.Color } | undefined;
+    if (!sky || clock.elapsedTime - last.current < 2) return;
+    last.current = clock.elapsedTime;
+    const day = THREE.MathUtils.clamp((sky.bottom.r + sky.bottom.g + sky.bottom.b) / 2.6, 0.15, 1);
+    for (const L of layers) {
+      tmp.set(L.base).multiplyScalar(0.35 + 0.65 * day).lerp(sky.bottom, L.mix);
+      L.mat.color.copy(tmp);
+    }
+  });
+  return <group position-z={-10}>{layers.map((L, i) => <mesh key={i} geometry={L.geo} material={L.mat} renderOrder={-1} />)}</group>;
+}
+
+/** 夜里的星星：天黑才看得见 */
+function Stars() {
+  const geo = useMemo(() => {
+    const n = 500, p = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, y = 0.12 + Math.random() * 0.88, r = Math.sqrt(1 - y * y);
+      p[i * 3] = Math.cos(a) * r * 400; p[i * 3 + 1] = y * 400; p[i * 3 + 2] = Math.sin(a) * r * 400;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); return g;
+  }, []);
+  const mat = useMemo(() => new THREE.PointsMaterial({ color: '#fff8e6', size: 1.6, sizeAttenuation: false, transparent: true, depthWrite: false, fog: false }), []);
+  const ref = useRef<THREE.Points>(null);
+  useFrame(({ scene, camera }) => {
+    const sky = scene.userData.sky as { top: THREE.Color } | undefined;
+    if (sky) mat.opacity = THREE.MathUtils.clamp(1 - (sky.top.r + sky.top.g + sky.top.b) * 1.6, 0, 0.9);
+    ref.current?.position.copy(camera.position);
+  });
+  return <points ref={ref} geometry={geo} material={mat} renderOrder={-1} />;
+}
+
+/** 明月：天黑后挂在大殿东北方的天上，带一圈柔光；黄昏时淡淡一轮 */
+function Moon() {
+  const { disc, glow } = useMemo(() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d')!;
+    const gr = x.createRadialGradient(118, 112, 10, 128, 128, 120);
+    gr.addColorStop(0, '#fffdf2'); gr.addColorStop(0.75, '#f6efd6'); gr.addColorStop(1, '#e9dfbf');
+    x.fillStyle = gr; x.beginPath(); x.arc(128, 128, 120, 0, Math.PI * 2); x.fill();
+    // 月面的淡色斑影
+    x.fillStyle = 'rgba(190,180,150,0.28)';
+    [[95, 90, 28], [150, 80, 18], [160, 140, 34], [100, 160, 22], [130, 120, 12], [190, 110, 14]].forEach(([a, b, r]) => { x.beginPath(); x.arc(a, b, r, 0, Math.PI * 2); x.fill(); });
+    const disc = new THREE.CanvasTexture(c); disc.colorSpace = THREE.SRGBColorSpace;
+    const c2 = document.createElement('canvas'); c2.width = c2.height = 128; const y = c2.getContext('2d')!;
+    const g2 = y.createRadialGradient(64, 64, 8, 64, 64, 64);
+    g2.addColorStop(0, 'rgba(255,248,220,0.55)'); g2.addColorStop(0.35, 'rgba(255,244,210,0.18)'); g2.addColorStop(1, 'rgba(255,240,200,0)');
+    y.fillStyle = g2; y.fillRect(0, 0, 128, 128);
+    const glow = new THREE.CanvasTexture(c2); glow.colorSpace = THREE.SRGBColorSpace;
+    return { disc, glow };
+  }, []);
+  const mDisc = useMemo(() => new THREE.SpriteMaterial({ map: disc, transparent: true, depthWrite: false, fog: false, toneMapped: false }), [disc]);
+  const mGlow = useMemo(() => new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending }), [glow]);
+  const g = useRef<THREE.Group>(null);
+  useFrame(({ scene, camera }) => {
+    const sky = scene.userData.sky as { day?: number } | undefined;
+    const day = sky?.day ?? 1;
+    const a = THREE.MathUtils.clamp(1 - day * 1.5, 0, 1);
+    mDisc.opacity = a; mGlow.opacity = a;
+    if (g.current) { g.current.visible = a > 0.01; g.current.position.copy(camera.position); }
+  });
+  // 方向：东北，仰角约 32°
+  const dir = new THREE.Vector3(0.45, 0.53, -0.72).normalize().multiplyScalar(380);
+  return (
+    <group ref={g} renderOrder={-1}>
+      <sprite material={mGlow} position={dir} scale={[120, 120, 1]} renderOrder={-1} />
+      <sprite material={mDisc} position={dir} scale={[30, 30, 1]} renderOrder={-1} />
+    </group>
+  );
+}
+
+/** 云：柔和的白色云团贴图，慢慢飘；白天亮，夜里几乎看不见 */
 function Clouds() {
   const g = useRef<THREE.Group>(null);
-  const clouds = useMemo(() => Array.from({ length: 8 }, (_, i) => ({ a: (i / 8) * Math.PI * 2, r: 140 + (i % 3) * 30, y: 45 + (i % 4) * 8, s: 6 + (i % 3) * 3 })), []);
-  useFrame((_, dt) => { if (g.current) g.current.rotation.y += dt * 0.004; });
-  const mat = toon('#ffffff', { emissive: '#3a3a3a' });
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d')!;
+    const puff = (cx: number, cy: number, r: number, a: number) => { const gr = x.createRadialGradient(cx, cy, 0, cx, cy, r); gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(cx - r, cy - r, r * 2, r * 2); };
+    [[70, 76, 46, 0.9], [118, 60, 56, 0.95], [168, 72, 48, 0.9], [200, 84, 34, 0.8], [40, 86, 30, 0.7], [128, 88, 60, 0.6]].forEach(([a, b, r, o]) => puff(a, b, r, o));
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }, []);
+  const clouds = useMemo(() => Array.from({ length: 16 }, (_, i) => {
+    const k = Math.abs(Math.sin(i * 91.7));
+    return { a: (i / 16) * Math.PI * 2 + k, r: 150 + k * 140, y: 55 + (i % 5) * 12, s: 40 + k * 50 };
+  }), []);
+  const mats = useMemo(() => clouds.map(() => new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, opacity: 0.9 })), [clouds, tex]);
+  useFrame(({ scene }, dt) => {
+    if (g.current) g.current.rotation.y += dt * 0.003;
+    const sky = scene.userData.sky as { bottom: THREE.Color } | undefined;
+    if (sky) { const day = THREE.MathUtils.clamp((sky.bottom.r + sky.bottom.g + sky.bottom.b) / 2.6, 0, 1); for (const m of mats) { m.opacity = 0.03 + 0.87 * day * day; m.color.setScalar(0.55 + 0.45 * day); } }
+  });
   return (
     <group ref={g}>
       {clouds.map((c, i) => (
-        <group key={i} position={[Math.sin(c.a) * c.r, c.y, Math.cos(c.a) * c.r]} scale={c.s}>
-          {[[0, 0, 0, 1.4], [1.5, -0.2, 0.2, 1.0], [-1.4, -0.3, -0.1, 1.1], [0.5, 0.6, 0, 0.9]].map(([x, y, z, r], j) => (
-            <mesh key={j} position={[x, y, z]} material={mat}><sphereGeometry args={[r, 12, 8]} /></mesh>
-          ))}
-        </group>
+        <sprite key={i} material={mats[i]} position={[Math.sin(c.a) * c.r, c.y, Math.cos(c.a) * c.r]} scale={[c.s, c.s * 0.45, 1]} />
       ))}
     </group>
   );
